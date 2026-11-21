@@ -1,13 +1,326 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/x-icon" href="https://openlayers.org/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Using OpenLayers with Vite</title>
+    <title>GIS TPI · Visor Geográfico</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
-    <div id="map"></div>
+    <div id="app">
+      <!-- Mapa principal -->
+      <div id="map" aria-label="Mapa interactivo"></div>
+
+      <!-- Encabezado flotante + botón de Capas -->
+      <header class="top-left-bar">
+        <div class="map-brand glass-panel">
+          <div class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+              <line x1="9" y1="3" x2="9" y2="18" />
+              <line x1="15" y1="6" x2="15" y2="21" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-title">GIS TPI</span>
+            <span class="brand-subtitle">Visor Geográfico</span>
+          </div>
+        </div>
+
+        <button
+          id="btn-toggle-layers"
+          type="button"
+          class="layers-trigger glass-panel"
+          aria-expanded="true"
+          aria-controls="layers-panel"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2" />
+            <polyline points="2 12 12 17 22 12" />
+            <polyline points="2 17 12 22 22 17" />
+          </svg>
+          <span>Capas</span>
+          <span id="layers-active-badge" class="trigger-badge" hidden>0</span>
+        </button>
+      </header>
+
+      <!-- Panel lateral flotante de Capas -->
+      <aside id="layers-panel" class="layers-panel glass-panel" aria-label="Administrador de capas">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Capas del mapa</h2>
+            <span class="panel-subtitle">PostGIS · GeoServer (TPI)</span>
+          </div>
+          <div class="panel-header-actions">
+            <button
+              id="btn-refresh-layers"
+              type="button"
+              class="icon-btn"
+              title="Recargar capas desde GeoServer"
+              aria-label="Recargar capas"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+            </button>
+            <button
+              id="btn-close-layers"
+              type="button"
+              class="icon-btn"
+              title="Ocultar panel"
+              aria-label="Ocultar panel de capas"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Selector de mapa base -->
+        <div class="basemap-section">
+          <span class="section-label">Mapa base</span>
+          <div class="segmented-control" role="group" aria-label="Selector de mapa base">
+            <button type="button" class="seg-btn is-active" data-basemap="osm" aria-pressed="true">OSM</button>
+            <button type="button" class="seg-btn" data-basemap="light" aria-pressed="false">Claro</button>
+            <button type="button" class="seg-btn" data-basemap="none" aria-pressed="false">Ninguno</button>
+          </div>
+        </div>
+
+        <!-- Buscador y filtros -->
+        <div class="layers-toolbar">
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              id="layer-search"
+              type="text"
+              placeholder="Buscar capa..."
+              autocomplete="off"
+              aria-label="Buscar capa"
+            />
+            <button id="btn-clear-search" type="button" class="search-clear" aria-label="Limpiar búsqueda" hidden>×</button>
+          </div>
+
+          <div class="filter-bar">
+            <div class="filter-pills">
+              <button id="btn-filter-all" type="button" class="filter-pill is-active">Todas</button>
+              <button id="btn-filter-active" type="button" class="filter-pill">
+                Activas <span id="active-filter-count" class="pill-count">0</span>
+              </button>
+            </div>
+            <button id="btn-clear-layers" type="button" class="text-action-btn" disabled>
+              Desactivar todas
+            </button>
+          </div>
+        </div>
+
+        <!-- Estado de carga / error -->
+        <div id="layers-status" class="layers-status" hidden></div>
+
+        <!-- Lista de capas por categoría -->
+        <div id="layers-list" class="layers-list"></div>
+      </aside>
+
+      <!-- Notificación flotante -->
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <!-- Barra flotante de navegación -->
+      <aside class="nav-dock" aria-label="Controles de navegación del mapa">
+        <!-- Modos de navegación -->
+        <div class="nav-group glass-panel" role="group" aria-label="Modos de navegación">
+          <button
+            id="btn-pan"
+            type="button"
+            class="nav-btn is-active"
+            data-tooltip="Paneo (arrastrar mapa)"
+            aria-label="Paneo"
+            aria-pressed="true"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
+              <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
+              <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+              <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+            </svg>
+          </button>
+
+          <button
+            id="btn-zoom-box"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Zoom por ventana"
+            aria-label="Zoom por ventana"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+              <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+              <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+              <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+              <circle cx="11" cy="11" r="3" />
+              <path d="m16 16-2.5-2.5" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Zoom y vista inicial -->
+        <div class="nav-group glass-panel" role="group" aria-label="Controles de zoom">
+          <button
+            id="btn-zoom-in"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Acercar (+)"
+            aria-label="Acercar"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+
+          <div id="zoom-badge" class="zoom-badge" title="Nivel de zoom actual">4</div>
+
+          <button
+            id="btn-zoom-out"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Alejar (-)"
+            aria-label="Alejar"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+
+          <div class="nav-divider" aria-hidden="true"></div>
+
+          <button
+            id="btn-home"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Vista inicial"
+            aria-label="Volver a la vista inicial"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m3 10 9-7 9 7" />
+              <path d="M9 21V12h6v9" />
+              <path d="M5 10v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V10" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Historial y utilidades -->
+        <div class="nav-group glass-panel" role="group" aria-label="Historial y utilidades">
+          <button
+            id="btn-prev"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Vista anterior"
+            aria-label="Vista anterior"
+            disabled
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+
+          <button
+            id="btn-next"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Vista siguiente"
+            aria-label="Vista siguiente"
+            disabled
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+
+          <div class="nav-divider" aria-hidden="true"></div>
+
+          <button
+            id="btn-locate"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Mi ubicación"
+            aria-label="Centrar en mi ubicación"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="2" y1="12" x2="5" y2="12" />
+              <line x1="19" y1="12" x2="22" y2="12" />
+              <line x1="12" y1="2" x2="12" y2="5" />
+              <line x1="12" y1="19" x2="12" y2="22" />
+              <circle cx="12" cy="12" r="7" />
+              <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+
+          <button
+            id="btn-north"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Orientar al norte"
+            aria-label="Restablecer rotación al norte"
+          >
+            <svg id="compass-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 3 15.5 12 12 10.2 8.5 12 12 3" fill="currentColor" />
+              <polygon points="12 21 8.5 12 12 13.8 15.5 12 12 21" />
+            </svg>
+          </button>
+
+          <button
+            id="btn-fullscreen"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Pantalla completa"
+            aria-label="Pantalla completa"
+          >
+            <svg class="icon-fullscreen-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9" />
+              <polyline points="9 21 3 21 3 15" />
+              <line x1="21" y1="3" x2="14" y2="10" />
+              <line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
+            <svg class="icon-fullscreen-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 14 10 14 10 20" />
+              <polyline points="20 10 14 10 14 4" />
+              <line x1="14" y1="10" x2="21" y2="3" />
+              <line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Barra de estado inferior (Coordenadas, Zoom, Modo) -->
+      <footer class="status-hud glass-panel" aria-label="Información de navegación">
+        <div class="hud-item hud-coords-wrap">
+          <span class="hud-label">EPSG:4326</span>
+          <span id="hud-coords" class="hud-mono">Mové el cursor sobre el mapa</span>
+        </div>
+        <span class="hud-sep" aria-hidden="true"></span>
+        <div class="hud-item">
+          <span id="hud-zoom" class="hud-mono">Zoom 4.0</span>
+        </div>
+        <span class="hud-sep hud-mode-sep" aria-hidden="true"></span>
+        <div class="hud-item hud-mode-wrap">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="hud-mode">Paneo</span>
+        </div>
+      </footer>
+    </div>
+
     <script type="module" src="./main.js"></script>
   </body>
 </html>
