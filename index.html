@@ -117,8 +117,8 @@
               <span class="section-label">Mapa base</span>
               <div class="segmented-control" role="group" aria-label="Selector de mapa base">
                 <button type="button" class="seg-btn is-active" data-basemap="osm" aria-pressed="true">OSM</button>
+                <button type="button" class="seg-btn" data-basemap="satellite" aria-pressed="false">Satélite</button>
                 <button type="button" class="seg-btn" data-basemap="plain" aria-pressed="false">Plano</button>
-                <button type="button" class="seg-btn" data-basemap="none" aria-pressed="false">Ninguno</button>
               </div>
             </div>
 
@@ -177,10 +177,17 @@
             <div id="legend-list" class="legend-list"></div>
           </div>
 
-          <!-- Pestaña 3: Consulta gráfica (Punto y Rectángulo) -->
+          <!-- Pestaña 3: Consulta gráfica (Punto/Rectángulo) y Alfanumérica (Atributos) -->
           <div id="tab-pane-query" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-query" hidden>
             <div class="query-controls-card">
-              <div class="query-mode-row">
+              <!-- Selector de tipo de consulta -->
+              <div class="segmented-control query-kind-switch" role="group" aria-label="Tipo de consulta">
+                <button id="btn-query-kind-graphic" type="button" class="seg-btn is-active" aria-pressed="true">Gráfica</button>
+                <button id="btn-query-kind-alpha" type="button" class="seg-btn" aria-pressed="false">Alfanumérica</button>
+              </div>
+
+              <!-- Controles de consulta gráfica -->
+              <div id="query-graphic-controls" class="query-mode-row">
                 <button
                   id="btn-panel-query-point"
                   type="button"
@@ -208,6 +215,36 @@
                   <span>Por rectángulo</span>
                 </button>
               </div>
+
+              <!-- Controles de consulta alfanumérica (búsqueda por atributos) -->
+              <form id="query-alpha-controls" class="query-alpha-form" hidden>
+                <div class="query-search-row">
+                  <div class="search-box query-search-box">
+                    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="11" cy="11" r="8" />
+                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                    </svg>
+                    <input
+                      id="query-search-input"
+                      type="text"
+                      placeholder="Ej. Resistencia, RN 11…"
+                      autocomplete="off"
+                      aria-label="Buscar por nombre o atributo"
+                    />
+                    <button id="btn-clear-alpha-search" type="button" class="search-clear" aria-label="Limpiar texto" hidden>×</button>
+                  </div>
+                  <button id="btn-run-alpha-search" type="submit" class="query-search-submit" title="Buscar en GeoServer WFS">
+                    Buscar
+                  </button>
+                </div>
+
+                <div id="query-field-row" class="query-layer-row" hidden>
+                  <label for="query-field-select" class="scale-picker-label">Campo</label>
+                  <select id="query-field-select" class="scale-select query-select" aria-label="Seleccionar campo de búsqueda">
+                    <option value="__all__">Todos los campos</option>
+                  </select>
+                </div>
+              </form>
 
               <div class="query-layer-row">
                 <label for="query-layer-select" class="scale-picker-label">Capa</label>
@@ -249,36 +286,55 @@
       <!-- Notificación flotante -->
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-      <!-- Barra flotante Clear Glass para Medición de distancias -->
-      <div id="measure-bar" class="measure-bar glass-panel" role="region" aria-label="Medición de distancias" hidden>
-        <div class="measure-bar-readout">
-          <span class="measure-bar-icon" aria-hidden="true">
+      <!-- Barra flotante Clear Glass para Medición de distancias y áreas -->
+      <div id="measure-bar" class="measure-bar glass-panel" role="region" aria-label="Medición de distancias y áreas" hidden>
+        <!-- Selector de tipo de medición a la izquierda (Distancia | Área) -->
+        <div class="segmented-control measure-kind-switch" role="group" aria-label="Tipo de medición">
+          <button type="button" class="seg-btn is-active" data-measure-kind="distance" aria-pressed="true" title="Medir distancia (línea)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" />
               <path d="m14.5 12.5 2-2" />
               <path d="m11.5 9.5 2-2" />
               <path d="m8.5 6.5 2-2" />
-              <path d="m17.5 15.5 2-2" />
             </svg>
-          </span>
+            <span>Distancia</span>
+          </button>
+          <button type="button" class="seg-btn" data-measure-kind="area" aria-pressed="false" title="Medir área (polígono)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="5 6 19 4 21 17 9 20 3 13 5 6" />
+            </svg>
+            <span>Área</span>
+          </button>
+        </div>
+
+        <div class="measure-bar-readout">
           <div class="measure-bar-values">
             <span class="measure-bar-label">
-              Distancia
+              <span id="measure-mode-title">Distancia</span>
               <span id="measure-count-badge" class="measure-count-badge" hidden>1</span>
             </span>
             <div class="measure-bar-numbers">
               <strong id="measure-total-value" class="measure-total">0 m</strong>
               <span id="measure-segment-wrap" class="measure-segment" hidden>
-                · Tramo <span id="measure-segment-value">0 m</span>
+                · <span id="measure-segment-prefix">Tramo</span> <span id="measure-segment-value">0 m</span>
               </span>
             </div>
           </div>
         </div>
 
-        <div class="segmented-control measure-units" role="group" aria-label="Unidad de distancia">
+        <!-- Unidades para Distancia -->
+        <div id="measure-units-distance" class="segmented-control measure-units" role="group" aria-label="Unidad de distancia">
           <button type="button" class="seg-btn is-active" data-measure-unit="auto" aria-pressed="true">Auto</button>
           <button type="button" class="seg-btn" data-measure-unit="km" aria-pressed="false">km</button>
           <button type="button" class="seg-btn" data-measure-unit="m" aria-pressed="false">m</button>
+        </div>
+
+        <!-- Unidades para Área -->
+        <div id="measure-units-area" class="segmented-control measure-units" role="group" aria-label="Unidad de área" hidden>
+          <button type="button" class="seg-btn is-active" data-area-unit="auto" aria-pressed="true">Auto</button>
+          <button type="button" class="seg-btn" data-area-unit="km2" aria-pressed="false">km²</button>
+          <button type="button" class="seg-btn" data-area-unit="ha" aria-pressed="false">ha</button>
+          <button type="button" class="seg-btn" data-area-unit="m2" aria-pressed="false">m²</button>
         </div>
 
         <div class="measure-bar-actions">
@@ -381,8 +437,8 @@
             id="btn-measure-distance"
             type="button"
             class="nav-btn"
-            data-tooltip="Medir distancia"
-            aria-label="Medición de distancias"
+            data-tooltip="Medir distancia / área"
+            aria-label="Medición de distancias y áreas"
             aria-pressed="false"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -398,8 +454,8 @@
             id="btn-add-feature"
             type="button"
             class="nav-btn"
-            data-tooltip="Agregar elemento"
-            aria-label="Ingresar nuevo elemento vectorial"
+            data-tooltip="Gestionar elementos (agregar / editar)"
+            aria-label="Ingresar, editar o eliminar elementos vectoriales"
             aria-pressed="false"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -559,12 +615,12 @@
         </div>
       </div>
 
-      <!-- Panel flotante Clear Glass para ingreso de nuevos elementos (WFS-T -> PostGIS) -->
-      <aside id="editor-panel" class="editor-panel glass-panel" role="dialog" aria-label="Ingresar nuevo elemento" hidden>
+      <!-- Panel flotante Clear Glass para alta, edición y borrado de elementos (WFS-T -> PostGIS) -->
+      <aside id="editor-panel" class="editor-panel glass-panel" role="dialog" aria-label="Gestionar elementos vectoriales" hidden>
         <div class="editor-header">
           <div class="panel-title-group">
-            <h2 class="panel-title">Nuevo elemento</h2>
-            <span class="panel-subtitle">Puntos de interés · PostGIS (WFS-T)</span>
+            <h2 id="editor-panel-title" class="panel-title">Nuevo elemento</h2>
+            <span class="panel-subtitle">public.puntos_interes · PostGIS</span>
           </div>
           <button id="btn-editor-close" type="button" class="icon-btn" title="Cerrar (Esc)" aria-label="Cerrar editor">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -574,6 +630,15 @@
           </button>
         </div>
 
+        <!-- Selector de vista del editor: Nuevo | Guardados -->
+        <div class="segmented-control editor-mode-switch" role="group" aria-label="Vista del editor">
+          <button id="btn-editor-tab-form" type="button" class="seg-btn is-active" aria-pressed="true">Nuevo</button>
+          <button id="btn-editor-tab-list" type="button" class="seg-btn" aria-pressed="false">
+            Guardados <span id="editor-saved-count" class="pill-count">0</span>
+          </button>
+        </div>
+
+        <!-- Vista 1: Formulario (Crear / Editar) -->
         <form id="editor-form" class="editor-form" novalidate>
           <div id="editor-coords-box" class="editor-coords-box">
             <span class="editor-coords-dot" aria-hidden="true"></span>
@@ -630,12 +695,22 @@
           <div id="editor-feedback" class="editor-feedback" hidden></div>
 
           <div class="editor-actions">
-            <button id="btn-editor-cancel" type="button" class="editor-btn">Cancelar</button>
-            <button id="btn-editor-save" type="submit" class="editor-btn is-primary" disabled>
-              Guardar en PostGIS
+            <button id="btn-editor-delete" type="button" class="editor-btn editor-btn-danger" hidden>
+              Eliminar
             </button>
+            <div class="editor-actions-right">
+              <button id="btn-editor-cancel" type="button" class="editor-btn">Cancelar</button>
+              <button id="btn-editor-save" type="submit" class="editor-btn is-primary" disabled>
+                Guardar
+              </button>
+            </div>
           </div>
         </form>
+
+        <!-- Vista 2: Lista de elementos guardados en PostGIS -->
+        <div id="editor-saved-pane" class="editor-saved-pane" hidden>
+          <div id="editor-saved-list" class="editor-saved-list"></div>
+        </div>
       </aside>
 
       <!-- Popup flotante Clear Glass para consulta gráfica sobre el mapa -->
@@ -656,8 +731,8 @@
             <button id="btn-popup-next" type="button" class="popup-nav-btn" aria-label="Resultado siguiente">›</button>
           </div>
           <div class="popup-actions">
-            <button id="btn-popup-zoom" type="button" class="popup-action-btn">Acercar</button>
-            <button id="btn-popup-panel" type="button" class="popup-action-btn is-primary">Ver todo</button>
+            <button id="btn-popup-edit" type="button" class="popup-action-btn" hidden>Editar</button>
+            <button id="btn-popup-zoom" type="button" class="popup-action-btn is-primary">Acercar</button>
           </div>
         </div>
       </div>

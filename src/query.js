@@ -17,6 +17,53 @@ import {LAYER_CATEGORIES} from './layerCatalog.js';
 const MAX_FEATURES_PER_LAYER = 50;
 const POINT_TOLERANCE_PX = 10;
 
+// Capas principales para búsqueda alfanumérica rápida
+const QUICK_SEARCH_LAYER_IDS = [
+  'provincias',
+  'localidades',
+  'red_vial',
+  'puntos_interes',
+];
+
+// Campos de metadatos que se omiten en la búsqueda automática "Todos los campos"
+const NON_SEARCHABLE_METADATA = new Set([
+  'igds_style',
+  'igds_type',
+  'igds_weigh',
+  'igds_color',
+  'igds_level',
+  'rotation',
+  'group',
+  'cell_name',
+  'responsabl',
+  'cargo',
+  'operador',
+  'signo',
+  'sp',
+  'datum',
+  'ac',
+  'actualizac',
+  'progreso',
+  't_act',
+  'coord',
+  'coincide',
+  'precision',
+  'escala',
+  'fuente',
+  'fdc',
+  'sag',
+  'dataset',
+  'fclass',
+]);
+
+// Palabras conectoras comunes que se omiten al tokenizar búsquedas como "Ruta Nacional 11"
+const STOP_WORDS = new Set(['ruta', 'de', 'del', 'la', 'el', 'los', 'las', 'en', 'y']);
+
+const TOKEN_ALIASES = {
+  rn: 'Nacional',
+  rp: 'Provincial',
+};
+
 // Etiquetas legibles para columnas reales de las tablas PostGIS (IGN)
 const FIELD_LABELS = {
   nombre: 'Nombre',
@@ -203,6 +250,18 @@ function formatAttributeValue(key, rawValue) {
 }
 
 function getFeatureTitle(props, layerLabel, fallbackId) {
+  // Título inteligente para rutas (ej. "Ruta Nacional 11" cuando nombre está vacío)
+  const rawNombre = props?.nombre ? String(props.nombre).trim() : '';
+  const rawNroRuta = props?.nro_ruta ? String(props.nro_ruta).trim() : '';
+  if (
+    (!rawNombre || IGNORED_TITLE_VALUES.has(rawNombre.toLowerCase())) &&
+    rawNroRuta &&
+    !IGNORED_TITLE_VALUES.has(rawNroRuta.toLowerCase())
+  ) {
+    const admin = props?.administra ? String(props.administra).trim() : '';
+    return admin ? `Ruta ${admin} ${rawNroRuta}` : `Ruta ${rawNroRuta}`;
+  }
+
   for (const key of TITLE_CANDIDATES) {
     const matchKey = Object.keys(props || {}).find((k) => k.toLowerCase() === key);
     if (matchKey) {
@@ -273,6 +332,79 @@ function buildWktPolygonFromBbox([minLon, minLat, maxLon, maxLat]) {
   return `POLYGON((${x1} ${y1}, ${x2} ${y1}, ${x2} ${y2}, ${x1} ${y2}, ${x1} ${y1}))`;
 }
 
+function stripAccents(str) {
+  return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function escapeCqlLiteral(str) {
+  return String(str).replace(/'/g, "''");
+}
+
+function tokenizeQuery(rawQuery) {
+  const rawTokens = rawQuery
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const mapped = [];
+  for (const token of rawTokens) {
+    const lower = stripAccents(token).toLowerCase();
+    if (TOKEN_ALIASES[lower]) {
+      mapped.push(TOKEN_ALIASES[lower]);
+    } else if (!STOP_WORDS.has(lower)) {
+      mapped.push(token);
+    }
+  }
+
+  return mapped.length > 0 ? mapped : rawTokens;
+}
+
+/**
+ * Construye un CQL_FILTER robusto con ILIKE insensible a mayúsculas y tildes,
+ * y soporte multi-término (ej. "Ruta Nacional 11" -> Nacional AND 11).
+ */
+function buildAlphanumericCql(rawQuery, fields) {
+  if (!fields || fields.length === 0) return null;
+  const tokens = tokenizeQuery(rawQuery);
+  if (tokens.length === 0) return null;
+
+  const tokenClauses = tokens.map((token) => {
+    const variants = new Set([token]);
+    const plain = stripAccents(token);
+    if (plain.toLowerCase() !== token.toLowerCase()) {
+      variants.add(plain);
+    }
+
+    const fieldMatches = [];
+    for (const field of fields) {
+      for (const variant of variants) {
+        const escaped = escapeCqlLiteral(variant);
+        fieldMatches.push(`${field} ILIKE '%${escaped}%'`);
+      }
+    }
+    return `(${fieldMatches.join(' OR ')})`;
+  });
+
+  return tokenClauses.join(' AND ');
+}
+
+function scoreFeatureMatch(entry, rawQuery) {
+  const qNorm = stripAccents(rawQuery.trim()).toLowerCase();
+  const titleNorm = stripAccents(entry.title || '').toLowerCase();
+  if (titleNorm === qNorm) return 0;
+  if (titleNorm.startsWith(qNorm)) return 1;
+  if (titleNorm.includes(qNorm)) return 2;
+
+  // Priorizar coincidencia exacta en nro_ruta (ej. "11" sobre "116")
+  const tokens = tokenizeQuery(rawQuery).map((t) => stripAccents(t).toLowerCase());
+  const nroRuta = entry.raw?.properties?.nro_ruta
+    ? String(entry.raw.properties.nro_ruta).trim().toLowerCase()
+    : '';
+  if (nroRuta && tokens.includes(nroRuta)) return 1;
+
+  return 3;
+}
+
 /**
  * Configura la consulta gráfica por punto y por rectángulo para cada capa (WFS GeoJSON + INTERSECTS real en PostGIS).
  *
@@ -281,7 +413,13 @@ function buildWktPolygonFromBbox([minLon, minLat, maxLon, maxLat]) {
  * @param {{ getMode: () => string, setMode: (mode: string, notify?: boolean) => void, showToast: (msg: string) => void, onModeChange: (fn: (mode: string) => void) => void }} navController
  * @param {{ getActiveTab: () => string, setActiveTab: (tab: string) => void }} dashboardTabs
  */
-export function setupQuery(map, layerManager, navController, dashboardTabs) {
+export function setupQuery(
+  map,
+  layerManager,
+  navController,
+  dashboardTabs,
+  editorController = null
+) {
   const view = map.getView();
   const geojsonFormat = new GeoJSON();
   const categoryMap = new Map(LAYER_CATEGORIES.map((c) => [c.id, c]));
@@ -289,6 +427,15 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
   // --- Referencias al DOM ---
   const btnDockQueryPoint = document.getElementById('btn-query-point');
   const btnDockQueryBox = document.getElementById('btn-query-box');
+  const btnKindGraphic = document.getElementById('btn-query-kind-graphic');
+  const btnKindAlpha = document.getElementById('btn-query-kind-alpha');
+  const graphicControlsEl = document.getElementById('query-graphic-controls');
+  const alphaControlsEl = document.getElementById('query-alpha-controls');
+  const alphaSearchInput = document.getElementById('query-search-input');
+  const btnClearAlphaSearch = document.getElementById('btn-clear-alpha-search');
+  const queryFieldRow = document.getElementById('query-field-row');
+  const queryFieldSelect = document.getElementById('query-field-select');
+
   const btnTabQueryPoint = document.getElementById('btn-panel-query-point');
   const btnTabQueryBox = document.getElementById('btn-panel-query-box');
   const queryLayerSelect = document.getElementById('query-layer-select');
@@ -297,6 +444,122 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
   const querySummaryEl = document.getElementById('query-summary');
   const queryResultsEl = document.getElementById('query-results');
   const queryBadge = document.getElementById('query-results-badge');
+
+  // --- Sub-modo del panel Consulta ('graphic' | 'alpha') ---
+  let queryKind = 'graphic';
+
+  // --- Cache de esquemas WFS DescribeFeatureType por capa ---
+  /** @type {Map<string, Promise<{allStringFields: string[], searchableFields: string[]}>>} */
+  const schemaCache = new Map();
+
+  function fetchLayerSchema(qualifiedName) {
+    if (schemaCache.has(qualifiedName)) {
+      return schemaCache.get(qualifiedName);
+    }
+    const params = new URLSearchParams({
+      service: 'WFS',
+      version: '1.1.0',
+      request: 'DescribeFeatureType',
+      typeName: qualifiedName,
+      outputFormat: 'application/json',
+    });
+    const promise = fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const props = data?.featureTypes?.[0]?.properties || [];
+        const allStringFields = props
+          .filter((p) => p.localType === 'string' && p.name)
+          .map((p) => p.name);
+        const searchableFields = allStringFields.filter(
+          (name) => !NON_SEARCHABLE_METADATA.has(name.toLowerCase())
+        );
+        return {
+          allStringFields,
+          searchableFields:
+            searchableFields.length > 0 ? searchableFields : allStringFields,
+        };
+      })
+      .catch(() => ({allStringFields: [], searchableFields: []}));
+
+    schemaCache.set(qualifiedName, promise);
+    return promise;
+  }
+
+  async function updateFieldSelectorForLayer() {
+    if (!queryFieldRow || !queryFieldSelect) return;
+    const target = queryLayerSelect.value || '__active__';
+    if (queryKind !== 'alpha' || target === '__active__' || target === '__quick__') {
+      queryFieldRow.hidden = true;
+      queryFieldSelect.innerHTML = '<option value="__all__">Todos los campos</option>';
+      return;
+    }
+
+    const layerItem = layerManager.getLayers().find((l) => l.id === target);
+    if (!layerItem) {
+      queryFieldRow.hidden = true;
+      return;
+    }
+
+    queryFieldRow.hidden = false;
+    queryFieldSelect.innerHTML = '<option value="__all__">Todos los campos</option>';
+    const schema = await fetchLayerSchema(layerItem.qualifiedName);
+    // Verificar que siga seleccionada la misma capa
+    if (queryLayerSelect.value !== target) return;
+
+    const ordered = [...schema.searchableFields].sort((a, b) => {
+      const ia = PRIORITY_FIELDS.indexOf(a.toLowerCase());
+      const ib = PRIORITY_FIELDS.indexOf(b.toLowerCase());
+      if (ia === -1 && ib === -1) return formatFieldLabel(a).localeCompare(formatFieldLabel(b), 'es');
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+
+    for (const fieldName of ordered) {
+      const opt = document.createElement('option');
+      opt.value = fieldName;
+      opt.textContent = formatFieldLabel(fieldName);
+      queryFieldSelect.appendChild(opt);
+    }
+  }
+
+  function setQueryKind(kind) {
+    queryKind = kind;
+    const isGraphic = kind === 'graphic';
+    btnKindGraphic.classList.toggle('is-active', isGraphic);
+    btnKindAlpha.classList.toggle('is-active', !isGraphic);
+    btnKindGraphic.setAttribute('aria-pressed', String(isGraphic));
+    btnKindAlpha.setAttribute('aria-pressed', String(!isGraphic));
+    graphicControlsEl.hidden = !isGraphic;
+    alphaControlsEl.hidden = isGraphic;
+
+    if (!isGraphic) {
+      // Si estaba en modo dibujo gráfico, volvemos a paneo para interactuar cómodo
+      const mode = navController.getMode();
+      if (mode === 'query-point' || mode === 'query-box') {
+        navController.setMode('pan');
+      }
+      // En modo alfanumérico, por comodidad sugerimos "Búsqueda rápida" si estaba en activas con solo 1 capa
+      if (queryLayerSelect.value === '__active__' && layerManager.getActiveLayers().length <= 2) {
+        queryLayerSelect.value = '__quick__';
+      }
+      updateFieldSelectorForLayer();
+      alphaSearchInput.focus();
+    } else {
+      queryFieldRow.hidden = true;
+      if (queryLayerSelect.value === '__quick__') {
+        queryLayerSelect.value = '__active__';
+      }
+    }
+
+    if (flatResults.length === 0) {
+      renderEmptyPrompt();
+    }
+  }
+
+  btnKindGraphic.addEventListener('click', () => setQueryKind('graphic'));
+  btnKindAlpha.addEventListener('click', () => setQueryKind('alpha'));
+  queryLayerSelect.addEventListener('change', updateFieldSelectorForLayer);
 
   // --- Popup flotante Clear Glass sobre el mapa ---
   const popupEl = document.getElementById('map-popup');
@@ -308,8 +571,8 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
   const popupCounter = document.getElementById('popup-counter');
   const btnPopupPrev = document.getElementById('btn-popup-prev');
   const btnPopupNext = document.getElementById('btn-popup-next');
+  const btnPopupEdit = document.getElementById('btn-popup-edit');
   const btnPopupZoom = document.getElementById('btn-popup-zoom');
-  const btnPopupPanel = document.getElementById('btn-popup-panel');
   const btnPopupClose = document.getElementById('btn-popup-close');
 
   const popupOverlay = new Overlay({
@@ -386,6 +649,10 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
   // --- Estado de resultados actuales ---
   /** @type {Array<{layer: any, raw: any, olFeature: any, title: string, primary: any[], metadata: any[], cardEl?: HTMLElement}>} */
   let flatResults = [];
+  /** @type {Array<{layer: any, features: any[], totalMatched: number}>} */
+  let currentGroups = [];
+  let lastResultZoomOnClick = false;
+  let lastQuerySummaryPrefix = '';
   let popupIndex = 0;
   let lastPopupCoord = null;
   let activeCardEl = null;
@@ -429,6 +696,13 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
       popupCounter.textContent = `${popupIndex + 1} / ${flatResults.length}`;
     }
 
+    if (btnPopupEdit) {
+      const canEdit =
+        Boolean(editorController) &&
+        item.layer.id === GEOSERVER_CONFIG.editableLayer;
+      btnPopupEdit.hidden = !canEdit;
+    }
+
     // Determinar coordenada del popup
     let coord = anchorCoord || lastPopupCoord;
     if (!coord && item.olFeature?.getGeometry()) {
@@ -458,14 +732,15 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
     }
   });
 
-  btnPopupPanel.addEventListener('click', () => {
-    dashboardTabs.setActiveTab('query');
-    layerManager.openPanel();
-    const item = flatResults[popupIndex];
-    if (item?.cardEl) {
-      item.cardEl.scrollIntoView({behavior: 'smooth', block: 'nearest'});
-    }
-  });
+  if (btnPopupEdit) {
+    btnPopupEdit.addEventListener('click', () => {
+      const item = flatResults[popupIndex];
+      if (item?.raw && editorController) {
+        hidePopup();
+        editorController.openForEdit(item.raw);
+      }
+    });
+  }
 
   btnPopupClose.addEventListener('click', hidePopup);
 
@@ -503,6 +778,7 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
     const next = navController.getMode() === targetMode ? 'pan' : targetMode;
     navController.setMode(next, true);
     if (next !== 'pan') {
+      setQueryKind('graphic');
       dashboardTabs.setActiveTab('query');
       layerManager.openPanel();
     }
@@ -528,6 +804,11 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
     optActive.value = '__active__';
     optActive.textContent = `Todas las capas activas (${activeLayers.length})`;
     queryLayerSelect.appendChild(optActive);
+
+    const optQuick = document.createElement('option');
+    optQuick.value = '__quick__';
+    optQuick.textContent = 'Capas principales';
+    queryLayerSelect.appendChild(optQuick);
 
     const byCategory = new Map();
     for (const cat of LAYER_CATEGORIES) {
@@ -619,6 +900,7 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
     focusedSource.clear();
     hidePopup();
     flatResults = [];
+    currentGroups = [];
     activeCardEl = null;
     lastPopupCoord = null;
     btnClearQuery.disabled = true;
@@ -636,6 +918,20 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
   }
 
   function renderEmptyPrompt() {
+    if (queryKind === 'alpha') {
+      queryResultsEl.innerHTML = `
+        <div class="query-empty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <p>Búsqueda por atributos (WFS)</p>
+          <span>Escribí un nombre, localidad, provincia o ruta (ej. <strong>Resistencia</strong> o <strong>Ruta Nacional 11</strong>) para resaltar y acercar el mapa.</span>
+        </div>
+      `;
+      return;
+    }
+
     queryResultsEl.innerHTML = `
       <div class="query-empty">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -739,6 +1035,239 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
     }
   }
 
+  // --- Consultar una capa vía WFS GeoJSON por atributos (CQL ILIKE) ---
+  async function fetchLayerFeaturesByText(layerItem, rawQuery, specificField = '__all__') {
+    const schema = await fetchLayerSchema(layerItem.qualifiedName);
+    const fields =
+      specificField && specificField !== '__all__'
+        ? [specificField]
+        : schema.searchableFields;
+
+    const cql = buildAlphanumericCql(rawQuery, fields);
+    if (!cql) {
+      return {layer: layerItem, features: [], totalMatched: 0};
+    }
+
+    const params = new URLSearchParams({
+      service: 'WFS',
+      version: '1.0.0',
+      request: 'GetFeature',
+      typeName: layerItem.qualifiedName,
+      outputFormat: 'application/json',
+      srsName: 'EPSG:4326',
+      maxFeatures: String(MAX_FEATURES_PER_LAYER),
+      CQL_FILTER: cql,
+    });
+
+    const response = await fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const data = await response.json();
+    const rawFeatures = Array.isArray(data.features) ? data.features : [];
+    const totalMatched =
+      typeof data.totalFeatures === 'number'
+        ? data.totalFeatures
+        : rawFeatures.length;
+
+    const olFeatures = geojsonFormat.readFeatures(data, {
+      dataProjection: 'EPSG:4326',
+      featureProjection: view.getProjection(),
+    });
+
+    const entries = rawFeatures.map((raw, idx) => {
+      const props = raw.properties || {};
+      const {primary, metadata} = splitAttributes(props);
+      return {
+        layer: layerItem,
+        raw,
+        olFeature: olFeatures[idx] || null,
+        title: getFeatureTitle(props, layerItem.label, raw.id || `#${idx + 1}`),
+        primary,
+        metadata,
+      };
+    });
+
+    // Priorizar coincidencias exactas o por prefijo arriba de la lista
+    entries.sort((a, b) => scoreFeatureMatch(a, rawQuery) - scoreFeatureMatch(b, rawQuery));
+
+    return {
+      layer: layerItem,
+      features: entries,
+      totalMatched,
+    };
+  }
+
+  // --- Ejecutar consulta alfanumérica (búsqueda por atributos + zoom al resultado) ---
+  async function executeAlphanumericQuery(overrideTarget = null) {
+    const rawQuery = alphaSearchInput.value.trim();
+    if (!rawQuery) {
+      navController.showToast('Escribí un texto para buscar');
+      alphaSearchInput.focus();
+      return;
+    }
+
+    const ticket = ++queryTicket;
+    const selectedTarget = overrideTarget || queryLayerSelect.value || '__quick__';
+    const selectedField = queryFieldSelect ? queryFieldSelect.value : '__all__';
+
+    let targetLayers = [];
+    if (selectedTarget === '__quick__') {
+      const allLayers = layerManager.getLayers();
+      targetLayers = QUICK_SEARCH_LAYER_IDS
+        .map((id) => allLayers.find((l) => l.id === id))
+        .filter(Boolean);
+    } else if (selectedTarget === '__active__') {
+      targetLayers = layerManager.getActiveLayers();
+      if (targetLayers.length === 0) {
+        navController.showToast('Activá al menos una capa o elegí "Principales" en el selector');
+        return;
+      }
+    } else {
+      const found = layerManager.getLayers().find((l) => l.id === selectedTarget);
+      if (found) {
+        targetLayers = [found];
+      }
+    }
+
+    if (targetLayers.length === 0) {
+      navController.showToast('No hay capas disponibles para buscar');
+      return;
+    }
+
+    // Limpiar geometrías previas
+    queryAreaSource.clear();
+    highlightSource.clear();
+    focusedSource.clear();
+    hidePopup();
+    flatResults = [];
+    activeCardEl = null;
+
+    btnClearQuery.disabled = false;
+    if (btnExportCsv) btnExportCsv.disabled = true;
+    querySummaryEl.hidden = false;
+    querySummaryEl.textContent = `Buscando «${rawQuery}» en ${targetLayers.length} ${targetLayers.length === 1 ? 'capa' : 'capas'}…`;
+    queryResultsEl.innerHTML = `<div class="query-loading">Consultando atributos en PostGIS (WFS)…</div>`;
+
+    const settled = await Promise.allSettled(
+      targetLayers.map((layerItem) =>
+        fetchLayerFeaturesByText(
+          layerItem,
+          rawQuery,
+          selectedTarget !== '__active__' && selectedTarget !== '__quick__'
+            ? selectedField
+            : '__all__'
+        )
+      )
+    );
+
+    if (ticket !== queryTicket) return;
+
+    const groupsWithMatches = [];
+    let totalReturned = 0;
+    let totalMatchedAll = 0;
+    let failedCount = 0;
+
+    for (const outcome of settled) {
+      if (outcome.status === 'fulfilled') {
+        const group = outcome.value;
+        if (group.features.length > 0) {
+          groupsWithMatches.push(group);
+          totalReturned += group.features.length;
+          totalMatchedAll += group.totalMatched;
+          for (const entry of group.features) {
+            flatResults.push(entry);
+            if (entry.olFeature) {
+              highlightSource.addFeature(entry.olFeature);
+            }
+          }
+        }
+      } else {
+        failedCount += 1;
+        console.error('Error en búsqueda alfanumérica WFS:', outcome.reason);
+      }
+    }
+
+    if (queryBadge) {
+      queryBadge.textContent = String(totalReturned);
+      queryBadge.hidden = totalReturned === 0;
+    }
+
+    if (groupsWithMatches.length === 0) {
+      querySummaryEl.textContent = `«${rawQuery}» · 0 resultados`;
+      const offerQuick =
+        selectedTarget !== '__quick__'
+          ? `<button type="button" class="retry-btn" id="btn-fallback-quick-search">Buscar en capas principales</button>`
+          : '';
+      queryResultsEl.innerHTML = `
+        <div class="query-empty">
+          <p>Sin coincidencias para «${rawQuery}»</p>
+          <span>${
+            failedCount > 0
+              ? 'Verificá que GeoServer esté activo en localhost:8080.'
+              : 'Probá con otro término o seleccioná otra capa.'
+          }</span>
+          ${offerQuick}
+        </div>
+      `;
+      const fallbackBtn = document.getElementById('btn-fallback-quick-search');
+      if (fallbackBtn) {
+        fallbackBtn.addEventListener('click', () => {
+          queryLayerSelect.value = '__quick__';
+          updateFieldSelectorForLayer();
+          executeAlphanumericQuery('__quick__');
+        });
+      }
+      return;
+    }
+
+    if (btnExportCsv) btnExportCsv.disabled = false;
+
+    const cappedNote =
+      totalMatchedAll > totalReturned
+        ? ` (mostrando ${totalReturned} de ${totalMatchedAll})`
+        : '';
+    lastQuerySummaryPrefix = `«${rawQuery}»`;
+    lastResultZoomOnClick = true;
+    currentGroups = groupsWithMatches;
+    querySummaryEl.textContent = `${lastQuerySummaryPrefix} · ${totalReturned} ${totalReturned === 1 ? 'resultado' : 'resultados'}${cappedNote}`;
+
+    renderResultGroups(groupsWithMatches, true);
+
+    // Zoom suave a la extensión de todos los elementos encontrados
+    const combinedExtent = highlightSource.getExtent();
+    if (combinedExtent && combinedExtent.every(Number.isFinite)) {
+      view.fit(combinedExtent, {
+        padding: [80, 90, 90, layerManager.isPanelOpen() ? 380 : 80],
+        duration: 550,
+        maxZoom: 13,
+      });
+    }
+
+    // Si hubo un único resultado, resaltarlo y mostrar su popup automáticamente
+    if (flatResults.length === 1 && flatResults[0].olFeature) {
+      const geom = flatResults[0].olFeature.getGeometry();
+      const anchor = geom ? getExtentCenter(geom.getExtent()) : null;
+      showPopupForIndex(0, anchor);
+    }
+  }
+
+  alphaControlsEl.addEventListener('submit', (event) => {
+    event.preventDefault();
+    executeAlphanumericQuery();
+  });
+
+  alphaSearchInput.addEventListener('input', () => {
+    btnClearAlphaSearch.hidden = alphaSearchInput.value.length === 0;
+  });
+
+  btnClearAlphaSearch.addEventListener('click', () => {
+    alphaSearchInput.value = '';
+    btnClearAlphaSearch.hidden = true;
+    alphaSearchInput.focus();
+  });
+
   // --- Ejecutar consulta gráfica (punto o rectángulo) ---
   let queryTicket = 0;
 
@@ -755,6 +1284,11 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
         layerManager.openPanel();
         return;
       }
+    } else if (selectedTarget === '__quick__') {
+      const allLayers = layerManager.getLayers();
+      targetLayers = QUICK_SEARCH_LAYER_IDS
+        .map((id) => allLayers.find((l) => l.id === id))
+        .filter(Boolean);
     } else {
       const found = layerManager.getLayers().find((l) => l.id === selectedTarget);
       if (found) {
@@ -857,7 +1391,10 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
 
     const cappedNote =
       totalMatchedAll > totalReturned ? ` (mostrando ${totalReturned} de ${totalMatchedAll})` : '';
-    querySummaryEl.textContent = `Consulta por ${modeWord} · ${totalReturned} ${totalReturned === 1 ? 'elemento' : 'elementos'}${cappedNote}`;
+    lastQuerySummaryPrefix = `Consulta por ${modeWord}`;
+    lastResultZoomOnClick = false;
+    currentGroups = groupsWithMatches;
+    querySummaryEl.textContent = `${lastQuerySummaryPrefix} · ${totalReturned} ${totalReturned === 1 ? 'elemento' : 'elementos'}${cappedNote}`;
 
     renderResultGroups(groupsWithMatches);
 
@@ -868,7 +1405,7 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
   }
 
   // --- Renderizar resultados agrupados por capa ---
-  function renderResultGroups(groups) {
+  function renderResultGroups(groups, zoomOnTitleClick = false) {
     queryResultsEl.innerHTML = '';
     const fragment = document.createDocumentFragment();
     let flatIdx = 0;
@@ -956,7 +1493,7 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
           }
         };
 
-        titleBtn.addEventListener('click', () => selectEntry(false));
+        titleBtn.addEventListener('click', () => selectEntry(zoomOnTitleClick));
         zoomBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           selectEntry(true);
@@ -1046,6 +1583,74 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
     if (!extent) return;
     executeGraphicalQuery('box', extent);
   });
+
+  // --- Sincronizar resultados y destacados al editar o eliminar un elemento en PostGIS ---
+  if (editorController && typeof editorController.onMutation === 'function') {
+    editorController.onMutation(({layerId, fid}) => {
+      if (!currentGroups.length) return;
+
+      const matchesFid = (entry) => {
+        if (entry.layer.id !== layerId) return false;
+        const entryFid =
+          entry.raw?.id ||
+          (entry.raw?.properties?.id !== undefined
+            ? `${layerId}.${entry.raw.properties.id}`
+            : '');
+        return String(entryFid) === String(fid);
+      };
+
+      let didChange = false;
+      const nextGroups = [];
+
+      for (const group of currentGroups) {
+        const remaining = group.features.filter((entry) => {
+          if (matchesFid(entry)) {
+            didChange = true;
+            return false;
+          }
+          return true;
+        });
+
+        if (remaining.length > 0) {
+          nextGroups.push({
+            ...group,
+            features: remaining,
+            totalMatched: Math.max(remaining.length, group.totalMatched - (group.features.length - remaining.length)),
+          });
+        }
+      }
+
+      if (!didChange) return;
+
+      hidePopup();
+      focusedSource.clear();
+      highlightSource.clear();
+      activeCardEl = null;
+
+      if (nextGroups.length === 0) {
+        clearResults(true);
+        return;
+      }
+
+      currentGroups = nextGroups;
+      flatResults = [];
+      for (const group of currentGroups) {
+        for (const entry of group.features) {
+          flatResults.push(entry);
+          if (entry.olFeature) {
+            highlightSource.addFeature(entry.olFeature);
+          }
+        }
+      }
+
+      if (queryBadge) {
+        queryBadge.textContent = String(flatResults.length);
+        queryBadge.hidden = flatResults.length === 0;
+      }
+      querySummaryEl.textContent = `${lastQuerySummaryPrefix} · ${flatResults.length} ${flatResults.length === 1 ? 'elemento' : 'elementos'}`;
+      renderResultGroups(currentGroups, lastResultZoomOnClick);
+    });
+  }
 
   // Inicializar estado visual
   populateLayerSelect();
