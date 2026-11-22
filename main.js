@@ -9,6 +9,62 @@ import {defaults as defaultInteractions} from 'ol/interaction';
 import {INITIAL_VIEW} from './src/config.js';
 import {setupNavigation} from './src/navigation.js';
 import {setupLayers} from './src/layers.js';
+import {setupLegend} from './src/legend.js';
+import {setupQuery} from './src/query.js';
+
+/**
+ * Controlador compartido para las pestañas del panel izquierdo (Capas | Leyenda | Consulta).
+ */
+function setupDashboardTabs() {
+  const tabs = [
+    {
+      id: 'layers',
+      btn: document.getElementById('tab-btn-layers'),
+      pane: document.getElementById('tab-pane-layers'),
+    },
+    {
+      id: 'legend',
+      btn: document.getElementById('tab-btn-legend'),
+      pane: document.getElementById('tab-pane-legend'),
+    },
+    {
+      id: 'query',
+      btn: document.getElementById('tab-btn-query'),
+      pane: document.getElementById('tab-pane-query'),
+    },
+  ];
+
+  let activeTab = 'layers';
+  const listeners = new Set();
+
+  function setActiveTab(tabId) {
+    activeTab = tabId;
+    for (const tab of tabs) {
+      const isActive = tab.id === tabId;
+      tab.btn.classList.toggle('is-active', isActive);
+      tab.btn.setAttribute('aria-selected', String(isActive));
+      tab.pane.hidden = !isActive;
+    }
+    for (const fn of listeners) {
+      fn(tabId);
+    }
+  }
+
+  for (const tab of tabs) {
+    tab.btn.addEventListener('click', () => setActiveTab(tab.id));
+  }
+
+  setActiveTab('layers');
+
+  return {
+    getActiveTab: () => activeTab,
+    setActiveTab,
+    onTabChange: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}
 
 const map = new Map({
   target: 'map',
@@ -33,5 +89,8 @@ const map = new Map({
   interactions: defaultInteractions(),
 });
 
-setupNavigation(map);
-setupLayers(map);
+const dashboardTabs = setupDashboardTabs();
+const navController = setupNavigation(map);
+const layerManager = setupLayers(map);
+setupLegend(map, layerManager, dashboardTabs);
+setupQuery(map, layerManager, navController, dashboardTabs);

@@ -13,7 +13,9 @@ export const INITIAL_VIEW = {
 export const GEOSERVER_CONFIG = {
   // Endpoint WMS del workspace conectado a la base PostGIS "TPI" en Docker
   wmsUrl: 'http://localhost:8080/geoserver/TPI/wms',
+  // Endpoint WFS global para consultas gráficas (GeoJSON por punto y rectángulo)
+  wfsUrl: 'http://localhost:8080/geoserver/wfs',
   workspace: 'TPI',
-  // Capas que se activan automáticamente al iniciar (podés dejar [] si preferís empezar sin capas)
+  // Capas que se activan automáticamente al iniciar
   defaultVisibleLayers: ['provincias'],
 };

@@ -64,20 +64,52 @@ export function setupNavigation(map) {
   });
   map.addControl(scaleLine);
 
+  const overviewMapTarget = document.getElementById('overview-map-target');
+  const minimapShell = document.getElementById('minimap-shell');
+  const btnMinimapTongue = document.getElementById('btn-minimap-tongue');
+
   const overviewMap = new OverviewMap({
     className: 'ol-overviewmap custom-overviewmap',
+    target: overviewMapTarget || undefined,
     layers: [
       new TileLayer({
         source: new OSM(),
       }),
     ],
-    collapsed: window.innerWidth < 768,
-    collapsible: true,
-    tipLabel: 'Mapa de referencia',
-    label: '🗺',
-    collapseLabel: '×',
+    collapsed: false,
+    collapsible: false,
   });
   map.addControl(overviewMap);
+
+  // Ocultar / mostrar mapa de referencia con lengüeta y animación elástica
+  if (minimapShell && btnMinimapTongue) {
+    let isMinimapHidden = window.innerWidth < 768;
+
+    function applyMinimapState(hidden, animate) {
+      isMinimapHidden = hidden;
+      minimapShell.classList.remove('is-hiding', 'is-showing');
+      if (animate) {
+        // Reinicia keyframes para reproducir el rebote en cada clic
+        void minimapShell.offsetWidth;
+        minimapShell.classList.add(hidden ? 'is-hiding' : 'is-showing');
+      }
+      minimapShell.classList.toggle('is-hidden', hidden);
+      btnMinimapTongue.setAttribute('aria-expanded', String(!hidden));
+      btnMinimapTongue.setAttribute(
+        'aria-label',
+        hidden ? 'Mostrar mapa de referencia' : 'Ocultar mapa de referencia'
+      );
+      btnMinimapTongue.title = hidden
+        ? 'Mostrar mapa de referencia'
+        : 'Ocultar mapa de referencia';
+    }
+
+    applyMinimapState(isMinimapHidden, false);
+
+    btnMinimapTongue.addEventListener('click', () => {
+      applyMinimapState(!isMinimapHidden, true);
+    });
+  }
 
   // --- Modos de interacción: Paneo vs Zoom por ventana ---
   const dragPanInteraction = map
@@ -93,33 +125,52 @@ export function setupNavigation(map) {
   boxZoomInteraction.setActive(false);
   map.addInteraction(boxZoomInteraction);
 
+  const modeListeners = new Set();
   let currentMode = 'pan';
+
+  const MODE_LABELS = {
+    pan: 'Paneo',
+    'zoom-box': 'Zoom por ventana · Arrastrá un área (Esc para salir)',
+    'query-point': 'Consulta por punto · Hacé clic en el mapa (Esc para salir)',
+    'query-box': 'Consulta por rectángulo · Arrastrá un área (Esc para salir)',
+  };
 
   function setNavigationMode(mode, notify = false) {
     currentMode = mode;
     const isPan = mode === 'pan';
+    const isZoomBox = mode === 'zoom-box';
+    const isQueryPoint = mode === 'query-point';
+    const isQueryBox = mode === 'query-box';
 
+    // En modo paneo y consulta por punto se puede arrastrar el mapa; en zoom-box y query-box no
     if (dragPanInteraction) {
-      dragPanInteraction.setActive(isPan);
+      dragPanInteraction.setActive(isPan || isQueryPoint);
     }
-    boxZoomInteraction.setActive(!isPan);
+    boxZoomInteraction.setActive(isZoomBox);
 
     btnPan.classList.toggle('is-active', isPan);
-    btnZoomBox.classList.toggle('is-active', !isPan);
+    btnZoomBox.classList.toggle('is-active', isZoomBox);
     btnPan.setAttribute('aria-pressed', String(isPan));
-    btnZoomBox.setAttribute('aria-pressed', String(!isPan));
+    btnZoomBox.setAttribute('aria-pressed', String(isZoomBox));
 
-    mapElement.classList.toggle('mode-zoom-box', !isPan);
-    hudMode.textContent = isPan
-      ? 'Paneo'
-      : 'Zoom por ventana · Arrastrá un área (Esc para salir)';
+    mapElement.classList.toggle('mode-zoom-box', isZoomBox || isQueryBox);
+    mapElement.classList.toggle('mode-query-point', isQueryPoint);
+    hudMode.textContent = MODE_LABELS[mode] || 'Paneo';
 
     if (notify) {
-      showToast(
-        isPan
-          ? 'Modo paneo activo'
-          : 'Arrastrá un rectángulo para hacer zoom (Esc para volver)'
-      );
+      if (isPan) {
+        showToast('Modo paneo activo');
+      } else if (isZoomBox) {
+        showToast('Arrastrá un rectángulo para hacer zoom (Esc para volver)');
+      } else if (isQueryPoint) {
+        showToast('Hacé clic en el mapa para consultar atributos (Esc para volver)');
+      } else if (isQueryBox) {
+        showToast('Arrastrá un rectángulo para consultar elementos (Esc para volver)');
+      }
+    }
+
+    for (const listener of modeListeners) {
+      listener(mode);
     }
   }
 
@@ -129,7 +180,7 @@ export function setupNavigation(map) {
     setNavigationMode(nextMode, nextMode === 'zoom-box');
   });
 
-  // Esc vuelve al modo Paneo
+  // Esc vuelve al modo Paneo desde cualquier herramienta
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && currentMode !== 'pan') {
       setNavigationMode('pan');
@@ -147,13 +198,24 @@ export function setupNavigation(map) {
   });
 
   // --- Controles de Zoom y Vista Inicial ---
+  function getEffectiveMinZoom() {
+    const z = view.getConstrainedZoom(INITIAL_VIEW.minZoom);
+    return z !== undefined ? z : INITIAL_VIEW.minZoom;
+  }
+
+  function getEffectiveMaxZoom() {
+    const z = view.getConstrainedZoom(INITIAL_VIEW.maxZoom);
+    return z !== undefined ? z : INITIAL_VIEW.maxZoom;
+  }
+
   function animateZoom(delta) {
     const currentZoom = view.getZoom();
     if (currentZoom === undefined) return;
-    const targetZoom = Math.min(
-      INITIAL_VIEW.maxZoom,
-      Math.max(INITIAL_VIEW.minZoom, Math.round(currentZoom) + delta)
-    );
+    const minZ = getEffectiveMinZoom();
+    const maxZ = getEffectiveMaxZoom();
+    // Pasos enteros exactos relativos al zoom mínimo visible (1, 2, 3, ...)
+    const currentStep = Math.round(currentZoom - minZ);
+    const targetZoom = Math.min(maxZ, Math.max(minZ, minZ + currentStep + delta));
     view.animate({
       zoom: targetZoom,
       duration: INITIAL_VIEW.animationDuration,
@@ -272,18 +334,23 @@ export function setupNavigation(map) {
     });
   });
 
-  // --- Nivel de Zoom en vivo ---
+  // --- Nivel de Zoom en vivo (normalizado para que el zoom más alejado sea 1) ---
   function updateZoomUI() {
     const zoom = view.getZoom();
     if (zoom === undefined) return;
-    const rounded = zoom.toFixed(1);
-    zoomBadge.textContent = Math.round(zoom);
-    hudZoom.textContent = `Zoom ${rounded}`;
-    btnZoomIn.disabled = zoom >= INITIAL_VIEW.maxZoom - 0.01;
-    btnZoomOut.disabled = zoom <= INITIAL_VIEW.minZoom + 0.01;
+    const minZ = getEffectiveMinZoom();
+    const maxZ = getEffectiveMaxZoom();
+    const displayZoom = Math.max(1, zoom - minZ + 1);
+    const displayInt = Math.max(1, Math.round(displayZoom));
+
+    zoomBadge.textContent = String(displayInt);
+    hudZoom.textContent = `Zoom ${displayZoom.toFixed(1)}`;
+    btnZoomIn.disabled = zoom >= maxZ - 0.05;
+    btnZoomOut.disabled = zoom <= minZ + 0.05;
   }
 
   view.on('change:resolution', updateZoomUI);
+  map.on('change:size', updateZoomUI);
 
   // --- Coordenadas del puntero (EPSG:4326) ---
   map.on('pointermove', (event) => {
@@ -357,4 +424,14 @@ export function setupNavigation(map) {
   updateRotationUI();
   updateFullscreenUI();
   updateHistoryButtons();
+
+  return {
+    getMode: () => currentMode,
+    setMode: setNavigationMode,
+    showToast,
+    onModeChange: (fn) => {
+      modeListeners.add(fn);
+      return () => modeListeners.delete(fn);
+    },
+  };
 }
