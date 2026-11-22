@@ -572,6 +572,19 @@ export function setupLayers(map) {
         notifyListeners(false);
       }
     },
+    refreshLayer: (id) => {
+      const target = managedLayers.find((item) => item.id === id);
+      if (!target) return;
+      if (!target.olLayer.getVisible()) {
+        target.olLayer.setVisible(true);
+        renderLayersList();
+        notifyListeners(false);
+      }
+      const src = target.olLayer.getSource();
+      if (src && typeof src.updateParams === 'function') {
+        src.updateParams({_t: Date.now()});
+      }
+    },
     reload: () => loadGeoServerLayers(true),
     subscribe: (fn) => {
       listeners.add(fn);

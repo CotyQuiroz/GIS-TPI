@@ -15,7 +15,12 @@ export const GEOSERVER_CONFIG = {
   wmsUrl: 'http://localhost:8080/geoserver/TPI/wms',
   // Endpoint WFS global para consultas gráficas (GeoJSON por punto y rectángulo)
   wfsUrl: 'http://localhost:8080/geoserver/wfs',
+  // Endpoint proxy Vite para transacciones WFS-T (Insert en PostGIS)
+  wfstUrl: '/geoserver-wfst',
   workspace: 'TPI',
+  featureNS: 'http://TPI',
+  // Capa vectorial editable creada en PostGIS para alta de nuevos elementos
+  editableLayer: 'puntos_interes',
   // Capas que se activan automáticamente al iniciar
-  defaultVisibleLayers: ['provincias'],
+  defaultVisibleLayers: ['provincias', 'puntos_interes'],
 };

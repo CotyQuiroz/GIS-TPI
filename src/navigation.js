@@ -58,6 +58,7 @@ export function setupNavigation(map) {
 
   // --- Controles de OpenLayers (Escala gráfica + Mapa de referencia) ---
   const scaleLine = new ScaleLine({
+    target: document.getElementById('scale-line-target') || undefined,
     units: 'metric',
     bar: false,
     minWidth: 90,
@@ -139,6 +140,7 @@ export function setupNavigation(map) {
     'query-point': 'Consulta por punto · Hacé clic en el mapa (Esc para salir)',
     'query-box': 'Consulta por rectángulo · Arrastrá un área (Esc para salir)',
     'measure-distance': 'Medir distancia · Clic para agregar puntos, doble clic para finalizar',
+    'add-feature': 'Nuevo elemento · Hacé clic en el mapa para ubicar el punto (Esc para salir)',
   };
 
   function setNavigationMode(mode, notify = false) {
@@ -148,10 +150,11 @@ export function setupNavigation(map) {
     const isQueryPoint = mode === 'query-point';
     const isQueryBox = mode === 'query-box';
     const isMeasure = mode === 'measure-distance';
+    const isAddFeature = mode === 'add-feature';
 
-    // En paneo, consulta por punto y medición se puede arrastrar el mapa
+    // En paneo, consulta por punto, medición y alta de elemento se puede arrastrar el mapa
     if (dragPanInteraction) {
-      dragPanInteraction.setActive(isPan || isQueryPoint || isMeasure);
+      dragPanInteraction.setActive(isPan || isQueryPoint || isMeasure || isAddFeature);
     }
     // En medición desactivamos DoubleClickZoom para que doble clic finalice la línea sin hacer zoom
     if (doubleClickZoomInteraction) {
@@ -164,7 +167,7 @@ export function setupNavigation(map) {
     btnPan.setAttribute('aria-pressed', String(isPan));
     btnZoomBox.setAttribute('aria-pressed', String(isZoomBox));
 
-    mapElement.classList.toggle('mode-zoom-box', isZoomBox || isQueryBox || isMeasure);
+    mapElement.classList.toggle('mode-zoom-box', isZoomBox || isQueryBox || isMeasure || isAddFeature);
     mapElement.classList.toggle('mode-query-point', isQueryPoint);
     hudMode.textContent = MODE_LABELS[mode] || 'Paneo';
 
@@ -179,6 +182,8 @@ export function setupNavigation(map) {
         showToast('Arrastrá un rectángulo para consultar elementos (Esc para volver)');
       } else if (isMeasure) {
         showToast('Hacé clic para trazar puntos y doble clic para finalizar (Esc para salir)');
+      } else if (isAddFeature) {
+        showToast('Hacé clic en el mapa para ubicar el nuevo punto');
       }
     }
 
