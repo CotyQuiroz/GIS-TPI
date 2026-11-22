@@ -30,6 +30,16 @@ export function setupLayers(map) {
       zIndex: 0,
       properties: {id: 'basemap-osm', isBasemap: true},
     }),
+    satellite: new TileLayer({
+      source: new XYZ({
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        attributions: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics',
+        maxZoom: 19,
+      }),
+      visible: false,
+      zIndex: 0,
+      properties: {id: 'basemap-satellite', isBasemap: true},
+    }),
     plain: new TileLayer({
       className: 'ol-layer basemap-plain-layer',
       source: new XYZ({
@@ -44,6 +54,7 @@ export function setupLayers(map) {
   };
 
   map.addLayer(basemaps.osm);
+  map.addLayer(basemaps.satellite);
   map.addLayer(basemaps.plain);
 
   // --- Referencias al DOM ---
@@ -106,6 +117,7 @@ export function setupLayers(map) {
   // --- Selector de mapa base ---
   function setBasemap(key) {
     basemaps.osm.setVisible(key === 'osm');
+    basemaps.satellite.setVisible(key === 'satellite');
     basemaps.plain.setVisible(key === 'plain');
     basemapButtons.forEach((btn) => {
       const active = btn.dataset.basemap === key;
