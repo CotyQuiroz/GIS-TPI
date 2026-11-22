@@ -11,6 +11,7 @@ import {setupNavigation} from './src/navigation.js';
 import {setupLayers} from './src/layers.js';
 import {setupLegend} from './src/legend.js';
 import {setupQuery} from './src/query.js';
+import {setupMeasure} from './src/measure.js';
 
 /**
  * Controlador compartido para las pestañas del panel izquierdo (Capas | Leyenda | Consulta).
@@ -94,3 +95,4 @@ const navController = setupNavigation(map);
 const layerManager = setupLayers(map);
 setupLegend(map, layerManager, dashboardTabs);
 setupQuery(map, layerManager, navController, dashboardTabs);
+setupMeasure(map, navController);

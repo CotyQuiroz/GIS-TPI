@@ -216,9 +216,14 @@
 
               <div class="query-meta-bar">
                 <span id="query-summary" class="query-summary" hidden></span>
-                <button id="btn-clear-query" type="button" class="text-action-btn" disabled>
-                  Limpiar
-                </button>
+                <div class="query-meta-actions">
+                  <button id="btn-export-csv" type="button" class="text-action-btn" disabled title="Exportar resultados a CSV">
+                    CSV
+                  </button>
+                  <button id="btn-clear-query" type="button" class="text-action-btn" disabled>
+                    Limpiar
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -243,6 +248,60 @@
 
       <!-- Notificación flotante -->
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <!-- Barra flotante Clear Glass para Medición de distancias -->
+      <div id="measure-bar" class="measure-bar glass-panel" role="region" aria-label="Medición de distancias" hidden>
+        <div class="measure-bar-readout">
+          <span class="measure-bar-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" />
+              <path d="m14.5 12.5 2-2" />
+              <path d="m11.5 9.5 2-2" />
+              <path d="m8.5 6.5 2-2" />
+              <path d="m17.5 15.5 2-2" />
+            </svg>
+          </span>
+          <div class="measure-bar-values">
+            <span class="measure-bar-label">
+              Distancia
+              <span id="measure-count-badge" class="measure-count-badge" hidden>1</span>
+            </span>
+            <div class="measure-bar-numbers">
+              <strong id="measure-total-value" class="measure-total">0 m</strong>
+              <span id="measure-segment-wrap" class="measure-segment" hidden>
+                · Tramo <span id="measure-segment-value">0 m</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="segmented-control measure-units" role="group" aria-label="Unidad de distancia">
+          <button type="button" class="seg-btn is-active" data-measure-unit="auto" aria-pressed="true">Auto</button>
+          <button type="button" class="seg-btn" data-measure-unit="km" aria-pressed="false">km</button>
+          <button type="button" class="seg-btn" data-measure-unit="m" aria-pressed="false">m</button>
+        </div>
+
+        <div class="measure-bar-actions">
+          <button id="btn-measure-undo" type="button" class="measure-icon-btn" title="Deshacer último punto (Backspace)" aria-label="Deshacer último punto" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 14 4 9l5-5" />
+              <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" />
+            </svg>
+          </button>
+          <button id="btn-measure-clear" type="button" class="measure-icon-btn" title="Limpiar mediciones" aria-label="Limpiar mediciones" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+          </button>
+          <button id="btn-measure-exit" type="button" class="measure-icon-btn" title="Cerrar medición (Esc)" aria-label="Salir de medición">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+      </div>
 
       <!-- Barra flotante de navegación -->
       <aside class="nav-dock" aria-label="Controles de navegación del mapa">
@@ -313,6 +372,25 @@
               <rect x="3.5" y="3.5" width="17" height="17" rx="2.5" stroke-dasharray="4 3" />
               <circle cx="11.5" cy="11.5" r="2.6" />
               <path d="m16 16-2.2-2.2" />
+            </svg>
+          </button>
+
+          <div class="nav-divider" aria-hidden="true"></div>
+
+          <button
+            id="btn-measure-distance"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Medir distancia"
+            aria-label="Medición de distancias"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" />
+              <path d="m14.5 12.5 2-2" />
+              <path d="m11.5 9.5 2-2" />
+              <path d="m8.5 6.5 2-2" />
+              <path d="m17.5 15.5 2-2" />
             </svg>
           </button>
         </div>
@@ -463,6 +541,30 @@
         </button>
         <div class="minimap-card glass-panel">
           <div id="overview-map-target" class="overview-map-target"></div>
+        </div>
+      </div>
+
+      <!-- Popup flotante Clear Glass para consulta gráfica sobre el mapa -->
+      <div id="map-popup" class="map-popup glass-panel" role="dialog" aria-label="Detalle del elemento consultado" hidden>
+        <div class="popup-header">
+          <div class="popup-layer-pill">
+            <span id="popup-layer-dot" class="category-dot"></span>
+            <span id="popup-layer-name"></span>
+          </div>
+          <button id="btn-popup-close" type="button" class="popup-close-btn" aria-label="Cerrar">×</button>
+        </div>
+        <h3 id="popup-title" class="popup-title"></h3>
+        <dl id="popup-attrs" class="popup-attrs"></dl>
+        <div class="popup-footer">
+          <div id="popup-nav" class="popup-nav" hidden>
+            <button id="btn-popup-prev" type="button" class="popup-nav-btn" aria-label="Resultado anterior">‹</button>
+            <span id="popup-counter" class="popup-counter">1 / 1</span>
+            <button id="btn-popup-next" type="button" class="popup-nav-btn" aria-label="Resultado siguiente">›</button>
+          </div>
+          <div class="popup-actions">
+            <button id="btn-popup-zoom" type="button" class="popup-action-btn">Acercar</button>
+            <button id="btn-popup-panel" type="button" class="popup-action-btn is-primary">Ver todo</button>
+          </div>
         </div>
       </div>
 

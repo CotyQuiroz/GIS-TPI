@@ -1,9 +1,11 @@
+import Overlay from 'ol/Overlay';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import GeoJSON from 'ol/format/GeoJSON';
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import {fromExtent as polygonFromExtent} from 'ol/geom/Polygon';
+import {getCenter as getExtentCenter} from 'ol/extent';
 import DragBox from 'ol/interaction/DragBox';
 import {always} from 'ol/events/condition';
 import {transformExtent} from 'ol/proj';
@@ -15,25 +17,51 @@ import {LAYER_CATEGORIES} from './layerCatalog.js';
 const MAX_FEATURES_PER_LAYER = 50;
 const POINT_TOLERANCE_PX = 10;
 
-// Etiquetas amigables para campos habituales del catálogo IGN / PostGIS
+// Etiquetas legibles para columnas reales de las tablas PostGIS (IGN)
 const FIELD_LABELS = {
+  nombre: 'Nombre',
   fna: 'Nombre completo',
   nam: 'Nombre',
+  tipo: 'Tipo',
+  provincia: 'Provincia',
+  prov: 'Código provincia',
+  departamen: 'Departamento',
+  coddepto: 'Código depto.',
+  codloc: 'Código localidad',
+  canthab: 'Habitantes',
+  fclass: 'Clase',
+  dataset: 'Conjunto',
   gna: 'Tipo genérico',
   objeto: 'Objeto',
-  fdc: 'Fuente de datos',
-  sag: 'Autoridad de fuente',
-  in1: 'Código INDEC',
   entidad: 'Entidad',
-  tipo: 'Tipo',
-  clase: 'Clase',
   categoria: 'Categoría',
   categoria_: 'Categoría',
   jurisdicc: 'Jurisdicción',
+  administra: 'Administración',
+  situacion: 'Situación',
   estado: 'Estado',
+  revestimie: 'Revestimiento',
   calzada: 'Calzada',
+  carriles: 'Carriles',
+  trafico: 'Tráfico',
+  de_carga: 'De carga',
+  nro_ruta: 'N° de ruta',
   ruta: 'Ruta',
-  nro: 'Número',
+  km_inicial: 'Km inicial',
+  regimen: 'Régimen',
+  navegable: 'Navegabilidad',
+  navegabili: 'Navegabilidad',
+  cuenca: 'Cuenca',
+  profundida: 'Profundidad',
+  salinidad: 'Salinidad',
+  uso: 'Uso',
+  contenido: 'Contenido',
+  detalle: 'Detalle',
+  precision: 'Precisión',
+  escala: 'Escala origen',
+  fuente: 'Fuente',
+  fdc: 'Fuente de datos',
+  sag: 'Autoridad',
   altitud: 'Altitud',
   cota: 'Cota',
   altura: 'Altura',
@@ -41,25 +69,104 @@ const FIELD_LABELS = {
   superficie: 'Superficie',
   area: 'Área',
   perimetro: 'Perímetro',
-  provincia: 'Provincia',
-  prov: 'Código provincia',
+  responsabl: 'Responsable',
+  cargo: 'Cargo',
+  operador: 'Operador',
+  signo: 'Código signo',
+  datum: 'Datum',
+  sp: 'Sistema proy.',
+  actualizac: 'Actualización',
+  length: 'Long. geom.',
+  shape_area: 'Área geom.',
   gid: 'ID',
   id: 'ID',
 };
 
-const TITLE_CANDIDATES = [
-  'provincia',
+// Orden prioritario de campos principales al mostrar atributos
+const PRIORITY_FIELDS = [
+  'nombre',
   'fna',
   'nam',
+  'tipo',
+  'provincia',
+  'departamen',
+  'fclass',
+  'dataset',
+  'administra',
+  'nro_ruta',
+  'revestimie',
+  'trafico',
+  'carriles',
+  'regimen',
+  'navegable',
+  'navegabili',
+  'cuenca',
+  'canthab',
+  'uso',
+  'salinidad',
+  'situacion',
+  'precision',
+  'escala',
+  'fuente',
+  'prov',
+];
+
+// Campos técnicos / metadatos CAD del IGN que se ocultan bajo "Ver metadatos"
+const TECHNICAL_FIELDS = new Set([
+  'igds_style',
+  'igds_type',
+  'igds_weigh',
+  'igds_color',
+  'igds_level',
+  'rotation',
+  'group',
+  'cell_name',
+  'responsabl',
+  'cargo',
+  'operador',
+  'signo',
+  'sp',
+  'datum',
+  'ac',
+  'actualizac',
+  'progreso',
+  't_act',
+  'coord',
+  'coincide',
+  'cante_div',
+  'km_inicial',
+  'de_carga',
+  'length',
+  'shape_area',
+  'gid',
+  'id',
+]);
+
+// Candidatos en orden inteligente para el título de cada elemento
+const TITLE_CANDIDATES = [
   'nombre',
+  'fna',
+  'nam',
   'name',
   'entidad',
+  'provincia',
+  'tipo',
+  'fclass',
   'gna',
   'objeto',
-  'tipo',
-  'clase',
   'ruta',
+  'nro_ruta',
 ];
+
+const IGNORED_TITLE_VALUES = new Set([
+  '',
+  '0',
+  'null',
+  'sin nombre',
+  's/n',
+  'desconocido',
+  'no definido',
+]);
 
 function formatFieldLabel(key) {
   const lower = key.toLowerCase();
@@ -68,37 +175,101 @@ function formatFieldLabel(key) {
   return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : key;
 }
 
-function getFeatureTitle(props, fallbackId) {
+function formatAttributeValue(key, rawValue) {
+  const lower = key.toLowerCase();
+  const str = String(rawValue).trim();
+
+  // Formatear fechas YYYYMMDD de IGN (ej. 20100503 -> 03/05/2010)
+  if (lower === 'actualizac' && /^\d{8}$/.test(str)) {
+    return `${str.slice(6, 8)}/${str.slice(4, 6)}/${str.slice(0, 4)}`;
+  }
+
+  // Formatear números decimales muy largos
+  if (typeof rawValue === 'number' && !Number.isInteger(rawValue)) {
+    return rawValue.toLocaleString('es-AR', {maximumFractionDigits: 4});
+  }
+
+  if (lower === 'canthab' && /^\d+$/.test(str)) {
+    const n = Number(str);
+    return n > 0 ? n.toLocaleString('es-AR') : null;
+  }
+
+  return str;
+}
+
+function getFeatureTitle(props, layerLabel, fallbackId) {
   for (const key of TITLE_CANDIDATES) {
-    const matchKey = Object.keys(props).find((k) => k.toLowerCase() === key);
+    const matchKey = Object.keys(props || {}).find((k) => k.toLowerCase() === key);
     if (matchKey) {
       const val = props[matchKey];
-      if (val !== null && val !== undefined && String(val).trim() !== '' && String(val).trim() !== '0') {
-        return String(val).trim();
+      if (val !== null && val !== undefined) {
+        const str = String(val).trim();
+        if (!IGNORED_TITLE_VALUES.has(str.toLowerCase())) {
+          return str;
+        }
       }
     }
   }
-  return fallbackId || 'Elemento';
+  return fallbackId ? `${layerLabel} · ${fallbackId}` : layerLabel;
 }
 
-function getCleanAttributes(props) {
-  const entries = [];
-  for (const [key, value] of Object.entries(props || {})) {
-    if (key === 'geometry' || key === 'geom' || key === 'the_geom') continue;
-    if (value === null || value === undefined) continue;
-    const str = String(value).trim();
-    if (str === '' || str.toLowerCase() === 'null') continue;
-    entries.push({
+function splitAttributes(props) {
+  const primary = [];
+  const metadata = [];
+
+  for (const [key, rawValue] of Object.entries(props || {})) {
+    const lower = key.toLowerCase();
+    if (lower === 'geometry' || lower === 'geom' || lower === 'the_geom') continue;
+    if (rawValue === null || rawValue === undefined) continue;
+
+    const formatted = formatAttributeValue(key, rawValue);
+    if (!formatted || formatted.toLowerCase() === 'null') continue;
+
+    // Omitir campos técnicos CAD con valor 0 sin significado
+    if (TECHNICAL_FIELDS.has(lower) && formatted === '0') continue;
+
+    const entry = {
       key,
+      lower,
       label: formatFieldLabel(key),
-      value: str,
-    });
+      value: formatted,
+    };
+
+    if (TECHNICAL_FIELDS.has(lower)) {
+      metadata.push(entry);
+    } else {
+      primary.push(entry);
+    }
   }
-  return entries;
+
+  // Ordenar atributos principales según relevancia GIS
+  primary.sort((a, b) => {
+    const ia = PRIORITY_FIELDS.indexOf(a.lower);
+    const ib = PRIORITY_FIELDS.indexOf(b.lower);
+    if (ia === -1 && ib === -1) return a.label.localeCompare(b.label, 'es');
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  });
+
+  // Si una capa solo tiene campos técnicos (ej. provincias con id/gid), mostrarlos directo
+  if (primary.length === 0 && metadata.length > 0) {
+    return {primary: metadata, metadata: []};
+  }
+
+  return {primary, metadata};
+}
+
+function buildWktPolygonFromBbox([minLon, minLat, maxLon, maxLat]) {
+  const x1 = minLon.toFixed(6);
+  const y1 = minLat.toFixed(6);
+  const x2 = maxLon.toFixed(6);
+  const y2 = maxLat.toFixed(6);
+  return `POLYGON((${x1} ${y1}, ${x2} ${y1}, ${x2} ${y2}, ${x1} ${y2}, ${x1} ${y1}))`;
 }
 
 /**
- * Configura la consulta gráfica por punto y por rectángulo para cada capa (WFS GeoJSON).
+ * Configura la consulta gráfica por punto y por rectángulo para cada capa (WFS GeoJSON + INTERSECTS real en PostGIS).
  *
  * @param {import('ol/Map').default} map
  * @param {{ getLayers: () => any[], getActiveLayers: () => any[], openPanel: () => void, isPanelOpen: () => boolean, setLayerVisible: (id: string, visible: boolean) => void, subscribe: (fn: (didReload?: boolean) => void) => void }} layerManager
@@ -117,11 +288,37 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
   const btnTabQueryBox = document.getElementById('btn-panel-query-box');
   const queryLayerSelect = document.getElementById('query-layer-select');
   const btnClearQuery = document.getElementById('btn-clear-query');
+  const btnExportCsv = document.getElementById('btn-export-csv');
   const querySummaryEl = document.getElementById('query-summary');
   const queryResultsEl = document.getElementById('query-results');
   const queryBadge = document.getElementById('query-results-badge');
 
-  // --- Capas vectoriales para feedback gráfico (geometría de consulta + resultados) ---
+  // --- Popup flotante Clear Glass sobre el mapa ---
+  const popupEl = document.getElementById('map-popup');
+  const popupLayerDot = document.getElementById('popup-layer-dot');
+  const popupLayerName = document.getElementById('popup-layer-name');
+  const popupTitle = document.getElementById('popup-title');
+  const popupAttrs = document.getElementById('popup-attrs');
+  const popupNav = document.getElementById('popup-nav');
+  const popupCounter = document.getElementById('popup-counter');
+  const btnPopupPrev = document.getElementById('btn-popup-prev');
+  const btnPopupNext = document.getElementById('btn-popup-next');
+  const btnPopupZoom = document.getElementById('btn-popup-zoom');
+  const btnPopupPanel = document.getElementById('btn-popup-panel');
+  const btnPopupClose = document.getElementById('btn-popup-close');
+
+  const popupOverlay = new Overlay({
+    element: popupEl,
+    positioning: 'bottom-center',
+    offset: [0, -14],
+    autoPan: {
+      animation: {duration: 240},
+      margin: 56,
+    },
+  });
+  map.addOverlay(popupOverlay);
+
+  // --- Capas vectoriales para feedback gráfico ---
   const queryAreaSource = new VectorSource();
   const queryAreaLayer = new VectorLayer({
     source: queryAreaSource,
@@ -161,36 +358,111 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
   const focusedLayer = new VectorLayer({
     source: focusedSource,
     zIndex: 95,
-    style: new Style({
-      fill: new Fill({color: 'rgba(24, 24, 27, 0.36)'}),
-      stroke: new Stroke({color: '#ffffff', width: 4.5}),
-      image: new CircleStyle({
-        radius: 9,
-        fill: new Fill({color: '#18181b'}),
-        stroke: new Stroke({color: '#ffffff', width: 3}),
+    style: [
+      new Style({
+        stroke: new Stroke({color: 'rgba(255, 255, 255, 0.94)', width: 5.5}),
       }),
-    }),
+      new Style({
+        fill: new Fill({color: 'rgba(24, 24, 27, 0.32)'}),
+        stroke: new Stroke({color: '#18181b', width: 2.6}),
+        image: new CircleStyle({
+          radius: 8.5,
+          fill: new Fill({color: '#18181b'}),
+          stroke: new Stroke({color: '#ffffff', width: 2.8}),
+        }),
+      }),
+    ],
   });
-
-  // Doble trazo en elemento enfocado para que resalte sobre cualquier mapa base
-  focusedLayer.setStyle([
-    new Style({
-      stroke: new Stroke({color: 'rgba(255, 255, 255, 0.92)', width: 5.5}),
-    }),
-    new Style({
-      fill: new Fill({color: 'rgba(24, 24, 27, 0.3)'}),
-      stroke: new Stroke({color: '#18181b', width: 2.6}),
-      image: new CircleStyle({
-        radius: 8.5,
-        fill: new Fill({color: '#18181b'}),
-        stroke: new Stroke({color: '#ffffff', width: 2.8}),
-      }),
-    }),
-  ]);
 
   map.addLayer(queryAreaLayer);
   map.addLayer(highlightLayer);
   map.addLayer(focusedLayer);
+
+  // --- Estado de resultados actuales ---
+  /** @type {Array<{layer: any, raw: any, olFeature: any, title: string, primary: any[], metadata: any[], cardEl?: HTMLElement}>} */
+  let flatResults = [];
+  let popupIndex = 0;
+  let lastPopupCoord = null;
+  let activeCardEl = null;
+
+  // --- Popup helpers ---
+  function hidePopup() {
+    popupOverlay.setPosition(undefined);
+    popupEl.hidden = true;
+  }
+
+  function showPopupForIndex(index, anchorCoord = null) {
+    if (!flatResults.length) {
+      hidePopup();
+      return;
+    }
+    popupIndex = (index + flatResults.length) % flatResults.length;
+    const item = flatResults[popupIndex];
+    const cat = categoryMap.get(item.layer.category) || {color: '#64748b'};
+
+    popupLayerDot.style.background = cat.color;
+    popupLayerName.textContent = item.layer.label;
+    popupTitle.textContent = item.title;
+
+    // Mostrar hasta 5 atributos principales más relevantes en el popup
+    popupAttrs.innerHTML = '';
+    const previewAttrs = item.primary.slice(0, 5);
+    for (const attr of previewAttrs) {
+      const row = document.createElement('div');
+      row.className = 'popup-attr-row';
+      const dt = document.createElement('dt');
+      dt.textContent = attr.label;
+      const dd = document.createElement('dd');
+      dd.textContent = attr.value;
+      row.append(dt, dd);
+      popupAttrs.appendChild(row);
+    }
+
+    const hasMultiple = flatResults.length > 1;
+    popupNav.hidden = !hasMultiple;
+    if (hasMultiple) {
+      popupCounter.textContent = `${popupIndex + 1} / ${flatResults.length}`;
+    }
+
+    // Determinar coordenada del popup
+    let coord = anchorCoord || lastPopupCoord;
+    if (!coord && item.olFeature?.getGeometry()) {
+      coord = getExtentCenter(item.olFeature.getGeometry().getExtent());
+    }
+    lastPopupCoord = coord;
+
+    focusFeature(item.olFeature, false);
+    highlightCardInPanel(item.cardEl);
+
+    popupEl.hidden = false;
+    popupOverlay.setPosition(coord);
+  }
+
+  btnPopupPrev.addEventListener('click', () => {
+    showPopupForIndex(popupIndex - 1, lastPopupCoord);
+  });
+
+  btnPopupNext.addEventListener('click', () => {
+    showPopupForIndex(popupIndex + 1, lastPopupCoord);
+  });
+
+  btnPopupZoom.addEventListener('click', () => {
+    const item = flatResults[popupIndex];
+    if (item?.olFeature) {
+      focusFeature(item.olFeature, true);
+    }
+  });
+
+  btnPopupPanel.addEventListener('click', () => {
+    dashboardTabs.setActiveTab('query');
+    layerManager.openPanel();
+    const item = flatResults[popupIndex];
+    if (item?.cardEl) {
+      item.cardEl.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    }
+  });
+
+  btnPopupClose.addEventListener('click', hidePopup);
 
   // --- Interacción DragBox para consulta por rectángulo ---
   const queryBoxInteraction = new DragBox({
@@ -277,7 +549,6 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
       queryLayerSelect.appendChild(optgroup);
     }
 
-    // Restaurar selección previa si todavía existe
     const exists = Array.from(queryLayerSelect.options).some(
       (o) => o.value === previousValue
     );
@@ -288,12 +559,65 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
     populateLayerSelect();
   });
 
+  // --- Exportar resultados actuales a CSV ---
+  function exportResultsToCsv() {
+    if (!flatResults.length) return;
+
+    const allKeys = new Set();
+    for (const item of flatResults) {
+      for (const attr of [...item.primary, ...item.metadata]) {
+        allKeys.add(attr.key);
+      }
+    }
+    const orderedKeys = Array.from(allKeys);
+    const headers = ['Capa', 'Elemento', ...orderedKeys.map(formatFieldLabel)];
+
+    const escapeCsv = (val) => {
+      const str = val === null || val === undefined ? '' : String(val);
+      return /[",\n\r;]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+
+    const rows = [headers.map(escapeCsv).join(',')];
+    for (const item of flatResults) {
+      const props = item.raw.properties || {};
+      const row = [
+        item.layer.label,
+        item.title,
+        ...orderedKeys.map((k) => {
+          const v = props[k];
+          return v === null || v === undefined ? '' : formatAttributeValue(k, v) ?? '';
+        }),
+      ];
+      rows.push(row.map(escapeCsv).join(','));
+    }
+
+    const blob = new Blob(['\uFEFF' + rows.join('\r\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `consulta-gis-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    navController.showToast(`Exportados ${flatResults.length} registros a CSV`);
+  }
+
+  if (btnExportCsv) {
+    btnExportCsv.addEventListener('click', exportResultsToCsv);
+  }
+
   // --- Limpiar consulta y destacados ---
   function clearResults(showEmptyState = true) {
     queryAreaSource.clear();
     highlightSource.clear();
     focusedSource.clear();
+    hidePopup();
+    flatResults = [];
+    activeCardEl = null;
+    lastPopupCoord = null;
     btnClearQuery.disabled = true;
+    if (btnExportCsv) btnExportCsv.disabled = true;
     if (queryBadge) {
       queryBadge.textContent = '0';
       queryBadge.hidden = true;
@@ -314,30 +638,44 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
           <line x1="21" y1="21" x2="16.65" y2="16.65" />
         </svg>
         <p>Seleccioná un modo de consulta</p>
-        <span>Usá <strong>Punto</strong> para hacer clic sobre un elemento o <strong>Rectángulo</strong> para arrastrar un área y consultar sus atributos.</span>
+        <span>Usá <strong>Por punto</strong> para hacer clic sobre un elemento o <strong>Por rectángulo</strong> para arrastrar un área y consultar sus atributos.</span>
       </div>
     `;
   }
 
   btnClearQuery.addEventListener('click', () => clearResults(true));
 
-  // --- Consultar una capa vía WFS GeoJSON ---
-  async function fetchLayerFeaturesByBbox(layerItem, bbox4326) {
-    const params = new URLSearchParams({
-      service: 'WFS',
-      version: '1.0.0',
-      request: 'GetFeature',
-      typeName: layerItem.qualifiedName,
-      outputFormat: 'application/json',
-      srsName: 'EPSG:4326',
-      maxFeatures: String(MAX_FEATURES_PER_LAYER),
-      bbox: bbox4326.map((n) => n.toFixed(6)).join(','),
-    });
+  // --- Consultar una capa vía WFS GeoJSON usando intersección geométrica real (CQL INTERSECTS) ---
+  async function fetchLayerFeaturesByGeometry(layerItem, bbox4326) {
+    const wkt = buildWktPolygonFromBbox(bbox4326);
 
-    const response = await fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`);
+    const buildParams = (useCql) => {
+      const params = new URLSearchParams({
+        service: 'WFS',
+        version: '1.0.0',
+        request: 'GetFeature',
+        typeName: layerItem.qualifiedName,
+        outputFormat: 'application/json',
+        srsName: 'EPSG:4326',
+        maxFeatures: String(MAX_FEATURES_PER_LAYER),
+      });
+      if (useCql) {
+        params.set('CQL_FILTER', `INTERSECTS(geom, ${wkt})`);
+      } else {
+        params.set('bbox', bbox4326.map((n) => n.toFixed(6)).join(','));
+      }
+      return params;
+    };
+
+    let response = await fetch(`${GEOSERVER_CONFIG.wfsUrl}?${buildParams(true).toString()}`);
+    // Fallback a BBOX si una tabla futura usa otro nombre de columna geométrica
+    if (!response.ok) {
+      response = await fetch(`${GEOSERVER_CONFIG.wfsUrl}?${buildParams(false).toString()}`);
+    }
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
+
     const data = await response.json();
     const rawFeatures = Array.isArray(data.features) ? data.features : [];
     const totalMatched =
@@ -352,10 +690,18 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
 
     return {
       layer: layerItem,
-      features: rawFeatures.map((raw, idx) => ({
-        raw,
-        olFeature: olFeatures[idx] || null,
-      })),
+      features: rawFeatures.map((raw, idx) => {
+        const props = raw.properties || {};
+        const {primary, metadata} = splitAttributes(props);
+        return {
+          layer: layerItem,
+          raw,
+          olFeature: olFeatures[idx] || null,
+          title: getFeatureTitle(props, layerItem.label, raw.id || `#${idx + 1}`),
+          primary,
+          metadata,
+        };
+      }),
       totalMatched,
     };
   }
@@ -375,6 +721,16 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
         duration: 480,
         maxZoom: 15,
       });
+    }
+  }
+
+  function highlightCardInPanel(cardEl) {
+    if (activeCardEl && activeCardEl !== cardEl) {
+      activeCardEl.classList.remove('is-selected');
+    }
+    if (cardEl) {
+      cardEl.classList.add('is-selected');
+      activeCardEl = cardEl;
     }
   }
 
@@ -398,14 +754,12 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
       const found = layerManager.getLayers().find((l) => l.id === selectedTarget);
       if (found) {
         targetLayers = [found];
-        // Si la capa seleccionada estaba apagada, la activamos para verla junto al resultado
         if (!found.olLayer.getVisible()) {
           layerManager.setLayerVisible(found.id, true);
         }
       }
     }
 
-    // Ordenar capas (puntos → líneas → polígonos)
     targetLayers = [...targetLayers].sort(
       (a, b) => (b.olLayer.getZIndex() || 0) - (a.olLayer.getZIndex() || 0)
     );
@@ -414,6 +768,9 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
     queryAreaSource.clear();
     highlightSource.clear();
     focusedSource.clear();
+    hidePopup();
+    flatResults = [];
+    activeCardEl = null;
 
     if (kind === 'point' && clickCoord3857) {
       queryAreaSource.addFeature(new Feature(new Point(clickCoord3857)));
@@ -421,19 +778,22 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
       queryAreaSource.addFeature(new Feature(polygonFromExtent(extent3857)));
     }
 
-    // Mostrar pestaña Consulta y abrir panel si estaba oculto
+    // En rectángulo abrimos el panel; en punto cambiamos pestaña si ya está abierto y mostramos popup en el mapa
     dashboardTabs.setActiveTab('query');
-    layerManager.openPanel();
+    if (kind === 'box') {
+      layerManager.openPanel();
+    }
 
     btnClearQuery.disabled = false;
+    if (btnExportCsv) btnExportCsv.disabled = true;
     querySummaryEl.hidden = false;
     querySummaryEl.textContent = `Consultando ${targetLayers.length} ${targetLayers.length === 1 ? 'capa' : 'capas'}…`;
-    queryResultsEl.innerHTML = `<div class="query-loading">Buscando elementos en GeoServer (WFS)…</div>`;
+    queryResultsEl.innerHTML = `<div class="query-loading">Consultando geometrías en PostGIS (WFS)…</div>`;
 
     const bbox4326 = transformExtent(extent3857, view.getProjection(), 'EPSG:4326');
 
     const settled = await Promise.allSettled(
-      targetLayers.map((layerItem) => fetchLayerFeaturesByBbox(layerItem, bbox4326))
+      targetLayers.map((layerItem) => fetchLayerFeaturesByGeometry(layerItem, bbox4326))
     );
 
     if (ticket !== queryTicket) return;
@@ -451,6 +811,7 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
           totalReturned += group.features.length;
           totalMatchedAll += group.totalMatched;
           for (const entry of group.features) {
+            flatResults.push(entry);
             if (entry.olFeature) {
               highlightSource.addFeature(entry.olFeature);
             }
@@ -477,25 +838,35 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
           <span>${
             failedCount > 0
               ? 'Verificá que GeoServer esté activo en localhost:8080.'
-              : 'Probá acercarte un poco más o seleccionar otra capa para consultar.'
+              : 'No se interceptó ningún elemento. Probá acercarte o elegir otra capa.'
           }</span>
         </div>
       `;
+      if (kind === 'point' && !layerManager.isPanelOpen()) {
+        navController.showToast('Sin resultados en el punto seleccionado');
+      }
       return;
     }
+
+    if (btnExportCsv) btnExportCsv.disabled = false;
 
     const cappedNote =
       totalMatchedAll > totalReturned ? ` (mostrando ${totalReturned} de ${totalMatchedAll})` : '';
     querySummaryEl.textContent = `Consulta por ${modeWord} · ${totalReturned} ${totalReturned === 1 ? 'elemento' : 'elementos'}${cappedNote}`;
 
     renderResultGroups(groupsWithMatches);
+
+    // En consulta por punto, mostrar popup flotante Clear Glass directo sobre el punto
+    if (kind === 'point' && flatResults.length > 0) {
+      showPopupForIndex(0, clickCoord3857);
+    }
   }
 
   // --- Renderizar resultados agrupados por capa ---
   function renderResultGroups(groups) {
     queryResultsEl.innerHTML = '';
     const fragment = document.createDocumentFragment();
-    let activeCardEl = null;
+    let flatIdx = 0;
 
     for (const group of groups) {
       const cat = categoryMap.get(group.layer.category) || {
@@ -506,32 +877,45 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
       const section = document.createElement('section');
       section.className = 'query-layer-group';
 
-      const header = document.createElement('div');
-      header.className = 'query-group-header';
+      const headerBtn = document.createElement('button');
+      headerBtn.type = 'button';
+      headerBtn.className = 'query-group-header';
+      headerBtn.setAttribute('aria-expanded', 'true');
+
       const countLabel =
         group.totalMatched > group.features.length
           ? `${group.features.length}/${group.totalMatched}`
           : String(group.features.length);
 
-      header.innerHTML = `
+      headerBtn.innerHTML = `
         <span class="query-group-title">
           <span class="category-dot" style="background: ${cat.color}"></span>
           <span>${group.layer.label}</span>
         </span>
-        <span class="category-active-pill" style="background: ${cat.color}">${countLabel}</span>
+        <span class="category-meta">
+          <span class="category-active-pill" style="background: ${cat.color}">${countLabel}</span>
+          <svg class="category-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </span>
       `;
-      section.appendChild(header);
+
+      headerBtn.addEventListener('click', () => {
+        const collapsed = section.classList.toggle('is-collapsed');
+        headerBtn.setAttribute('aria-expanded', String(!collapsed));
+      });
+
+      section.appendChild(headerBtn);
 
       const itemsWrap = document.createElement('div');
       itemsWrap.className = 'query-group-items';
 
-      group.features.forEach((entry, idx) => {
-        const props = entry.raw.properties || {};
-        const title = getFeatureTitle(props, entry.raw.id || `#${idx + 1}`);
-        const attrs = getCleanAttributes(props);
+      for (const entry of group.features) {
+        const currentFlatIndex = flatIdx++;
 
         const card = document.createElement('article');
         card.className = 'query-feature-card';
+        entry.cardEl = card;
 
         const cardHead = document.createElement('div');
         cardHead.className = 'query-feature-head';
@@ -539,14 +923,14 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
         const titleBtn = document.createElement('button');
         titleBtn.type = 'button';
         titleBtn.className = 'query-feature-title';
-        titleBtn.textContent = title;
-        titleBtn.title = 'Resaltar en el mapa';
+        titleBtn.textContent = entry.title;
+        titleBtn.title = 'Resaltar y ver en el mapa';
 
         const zoomBtn = document.createElement('button');
         zoomBtn.type = 'button';
         zoomBtn.className = 'layer-action-btn';
         zoomBtn.title = 'Acercar a este elemento';
-        zoomBtn.setAttribute('aria-label', `Acercar a ${title}`);
+        zoomBtn.setAttribute('aria-label', `Acercar a ${entry.title}`);
         zoomBtn.innerHTML = `
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="7" />
@@ -556,29 +940,31 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
           </svg>
         `;
 
-        const selectCard = (shouldZoom) => {
-          if (activeCardEl && activeCardEl !== card) {
-            activeCardEl.classList.remove('is-selected');
+        const selectEntry = (shouldZoom) => {
+          highlightCardInPanel(card);
+          const geom = entry.olFeature?.getGeometry();
+          const anchor = geom ? getExtentCenter(geom.getExtent()) : null;
+          lastPopupCoord = anchor;
+          showPopupForIndex(currentFlatIndex, anchor);
+          if (shouldZoom) {
+            focusFeature(entry.olFeature, true);
           }
-          card.classList.add('is-selected');
-          activeCardEl = card;
-          focusFeature(entry.olFeature, shouldZoom);
         };
 
-        titleBtn.addEventListener('click', () => selectCard(false));
+        titleBtn.addEventListener('click', () => selectEntry(false));
         zoomBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          selectCard(true);
+          selectEntry(true);
         });
 
         cardHead.append(titleBtn, zoomBtn);
         card.appendChild(cardHead);
 
-        // Tabla limpia de atributos
-        if (attrs.length > 0) {
+        // Atributos principales limpios
+        if (entry.primary.length > 0) {
           const table = document.createElement('dl');
           table.className = 'query-attr-list';
-          for (const attr of attrs) {
+          for (const attr of entry.primary) {
             const row = document.createElement('div');
             row.className = 'query-attr-row';
             const dt = document.createElement('dt');
@@ -591,8 +977,45 @@ export function setupQuery(map, layerManager, navController, dashboardTabs) {
           card.appendChild(table);
         }
 
+        // Metadatos técnicos opcionales (colapsados por defecto para mantener limpia la tarjeta)
+        if (entry.metadata.length > 0) {
+          const metaWrap = document.createElement('div');
+          metaWrap.className = 'query-meta-extra';
+
+          const metaToggle = document.createElement('button');
+          metaToggle.type = 'button';
+          metaToggle.className = 'meta-toggle-btn';
+          metaToggle.textContent = `Ver metadatos (${entry.metadata.length})`;
+
+          const metaTable = document.createElement('dl');
+          metaTable.className = 'query-attr-list query-meta-table';
+          metaTable.hidden = true;
+
+          for (const attr of entry.metadata) {
+            const row = document.createElement('div');
+            row.className = 'query-attr-row';
+            const dt = document.createElement('dt');
+            dt.textContent = attr.label;
+            const dd = document.createElement('dd');
+            dd.textContent = attr.value;
+            row.append(dt, dd);
+            metaTable.appendChild(row);
+          }
+
+          metaToggle.addEventListener('click', () => {
+            const willShow = metaTable.hidden;
+            metaTable.hidden = !willShow;
+            metaToggle.textContent = willShow
+              ? 'Ocultar metadatos'
+              : `Ver metadatos (${entry.metadata.length})`;
+          });
+
+          metaWrap.append(metaToggle, metaTable);
+          card.appendChild(metaWrap);
+        }
+
         itemsWrap.appendChild(card);
-      });
+      }
 
       section.appendChild(itemsWrap);
       fragment.appendChild(section);
