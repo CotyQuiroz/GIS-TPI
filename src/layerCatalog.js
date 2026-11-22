@@ -12,6 +12,7 @@
  */
 
 export const LAYER_CATEGORIES = [
+  {id: 'usuario', label: 'Capas editables', color: '#ef4444'},
   {id: 'limites', label: 'Límites y División Política', color: '#3b82f6'},
   {id: 'hidrografia', label: 'Hidrografía', color: '#06b6d4'},
   {id: 'transporte', label: 'Transporte y Vialidad', color: '#f59e0b'},
@@ -22,6 +23,9 @@ export const LAYER_CATEGORIES = [
 ];
 
 const LAYER_META = {
+  // Capas editables (PostGIS WFS-T)
+  puntos_interes: {label: 'Puntos de interés', category: 'usuario', zIndex: 40},
+
   // Límites y División Política
   pais_lim: {label: 'Límite nacional', category: 'limites', zIndex: 10},
   provincias: {label: 'Provincias', category: 'limites', zIndex: 11},

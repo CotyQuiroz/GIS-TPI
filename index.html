@@ -393,6 +393,21 @@
               <path d="m17.5 15.5 2-2" />
             </svg>
           </button>
+
+          <button
+            id="btn-add-feature"
+            type="button"
+            class="nav-btn"
+            data-tooltip="Agregar elemento"
+            aria-label="Ingresar nuevo elemento vectorial"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+              <line x1="12" y1="7" x2="12" y2="13" />
+              <line x1="9" y1="10" x2="15" y2="10" />
+            </svg>
+          </button>
         </div>
 
         <!-- Zoom y vista inicial -->
@@ -544,6 +559,85 @@
         </div>
       </div>
 
+      <!-- Panel flotante Clear Glass para ingreso de nuevos elementos (WFS-T -> PostGIS) -->
+      <aside id="editor-panel" class="editor-panel glass-panel" role="dialog" aria-label="Ingresar nuevo elemento" hidden>
+        <div class="editor-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Nuevo elemento</h2>
+            <span class="panel-subtitle">Puntos de interés · PostGIS (WFS-T)</span>
+          </div>
+          <button id="btn-editor-close" type="button" class="icon-btn" title="Cerrar (Esc)" aria-label="Cerrar editor">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <form id="editor-form" class="editor-form" novalidate>
+          <div id="editor-coords-box" class="editor-coords-box">
+            <span class="editor-coords-dot" aria-hidden="true"></span>
+            <span id="editor-coords-text">Hacé clic en el mapa para ubicar el punto</span>
+          </div>
+
+          <div class="editor-field">
+            <label for="editor-nombre">Nombre *</label>
+            <input
+              id="editor-nombre"
+              type="text"
+              maxlength="150"
+              placeholder="Ej. Parque Nacional Iguazú"
+              required
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="editor-field-row">
+            <div class="editor-field">
+              <label for="editor-categoria">Categoría</label>
+              <select id="editor-categoria">
+                <option value="Turismo">Turismo</option>
+                <option value="Salud">Salud</option>
+                <option value="Educación">Educación</option>
+                <option value="Infraestructura">Infraestructura</option>
+                <option value="Ambiente">Ambiente</option>
+                <option value="Transporte">Transporte</option>
+                <option value="Otro">Otro</option>
+              </select>
+            </div>
+
+            <div class="editor-field">
+              <label for="editor-provincia">Provincia</label>
+              <input
+                id="editor-provincia"
+                type="text"
+                maxlength="100"
+                placeholder="Autodetectada"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+
+          <div class="editor-field">
+            <label for="editor-descripcion">Descripción</label>
+            <textarea
+              id="editor-descripcion"
+              rows="2"
+              placeholder="Observaciones o detalles del punto..."
+            ></textarea>
+          </div>
+
+          <div id="editor-feedback" class="editor-feedback" hidden></div>
+
+          <div class="editor-actions">
+            <button id="btn-editor-cancel" type="button" class="editor-btn">Cancelar</button>
+            <button id="btn-editor-save" type="submit" class="editor-btn is-primary" disabled>
+              Guardar en PostGIS
+            </button>
+          </div>
+        </form>
+      </aside>
+
       <!-- Popup flotante Clear Glass para consulta gráfica sobre el mapa -->
       <div id="map-popup" class="map-popup glass-panel" role="dialog" aria-label="Detalle del elemento consultado" hidden>
         <div class="popup-header">
@@ -566,6 +660,12 @@
             <button id="btn-popup-panel" type="button" class="popup-action-btn is-primary">Ver todo</button>
           </div>
         </div>
+      </div>
+
+      <!-- Barra de escala gráfica + Atribución (abajo a la izquierda, encima del HUD) -->
+      <div class="bottom-left-controls">
+        <div id="scale-line-target" class="scale-line-target"></div>
+        <div id="attribution-target" class="attribution-target"></div>
       </div>
 
       <!-- Barra de estado inferior (Coordenadas, Escala, Zoom, Modo) -->

@@ -12,6 +12,7 @@ import {setupLayers} from './src/layers.js';
 import {setupLegend} from './src/legend.js';
 import {setupQuery} from './src/query.js';
 import {setupMeasure} from './src/measure.js';
+import {setupFeatureEditor} from './src/editor.js';
 
 /**
  * Controlador compartido para las pestañas del panel izquierdo (Capas | Leyenda | Consulta).
@@ -83,6 +84,7 @@ const map = new Map({
     attribution: false,
   }).extend([
     new Attribution({
+      target: document.getElementById('attribution-target') || undefined,
       collapsible: true,
       collapsed: true,
     }),
@@ -96,3 +98,4 @@ const layerManager = setupLayers(map);
 setupLegend(map, layerManager, dashboardTabs);
 setupQuery(map, layerManager, navController, dashboardTabs);
 setupMeasure(map, navController);
+setupFeatureEditor(map, layerManager, navController);
