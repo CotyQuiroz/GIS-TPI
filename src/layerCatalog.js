@@ -12,8 +12,8 @@
  */
 
 export const LAYER_CATEGORIES = [
-  {id: 'limites', label: 'Límites y División Política', color: '#2563eb'},
-  {id: 'hidrografia', label: 'Hidrografía', color: '#0ea5e9'},
+  {id: 'limites', label: 'Límites y División Política', color: '#3b82f6'},
+  {id: 'hidrografia', label: 'Hidrografía', color: '#06b6d4'},
   {id: 'transporte', label: 'Transporte y Vialidad', color: '#f59e0b'},
   {id: 'edificaciones', label: 'Edificaciones e Infraestructura', color: '#8b5cf6'},
   {id: 'relieve', label: 'Relieve, Suelos y Vegetación', color: '#10b981'},
