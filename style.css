@@ -776,6 +776,13 @@ body,
   min-height: 22px;
 }
 
+.query-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
 .query-summary {
   font-size: 0.72rem;
   font-weight: 600;
@@ -845,11 +852,30 @@ body,
 }
 
 .query-group-header {
+  width: 100%;
+  border: none;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 9px 11px 7px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s ease;
+}
+
+.query-group-header:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.query-layer-group.is-collapsed .category-chevron {
+  transform: rotate(-90deg);
+}
+
+.query-layer-group.is-collapsed .query-group-items {
+  display: none;
 }
 
 .query-group-title {
@@ -951,6 +977,235 @@ body,
   color: var(--text-primary);
   font-weight: 500;
   word-break: break-word;
+}
+
+.query-meta-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.meta-toggle-btn {
+  align-self: flex-start;
+  border: none;
+  background: rgba(24, 24, 27, 0.06);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.meta-toggle-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+.query-meta-table[hidden] {
+  display: none;
+}
+
+/* --- Popup flotante Clear Glass sobre el mapa --- */
+.map-popup {
+  position: relative;
+  width: 278px;
+  max-width: calc(100vw - 40px);
+  padding: 11px 12px 10px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  pointer-events: auto;
+}
+
+.map-popup[hidden] {
+  display: none;
+}
+
+.map-popup::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  transform: translateX(-50%) rotate(45deg);
+  width: 12px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.56);
+  border-right: 1px solid var(--glass-border);
+  border-bottom: 1px solid var(--glass-border);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+
+.popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.popup-layer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.popup-layer-pill span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popup-close-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 1rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.popup-close-btn:hover {
+  background: var(--glass-hover);
+  color: var(--accent-hover);
+}
+
+.popup-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.popup-attrs {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+}
+
+.popup-attrs:empty {
+  display: none;
+}
+
+.popup-attr-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 42%) 1fr;
+  gap: 6px;
+  font-size: 0.71rem;
+  line-height: 1.3;
+}
+
+.popup-attr-row dt {
+  color: var(--text-secondary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup-attr-row dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.popup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.popup-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.popup-nav[hidden] {
+  display: none;
+}
+
+.popup-nav-btn {
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.popup-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.popup-counter {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 0 3px;
+}
+
+.popup-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.popup-action-btn {
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 8px;
+  padding: 4px 9px;
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.71rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.popup-action-btn:hover {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.popup-action-btn.is-primary {
+  background: var(--accent);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.popup-action-btn.is-primary:hover {
+  background: var(--accent-hover);
 }
 
 /* Caja de consulta gráfica por rectángulo */
@@ -1584,7 +1839,7 @@ body,
 /* --- Toast de notificaciones --- */
 .toast {
   position: absolute;
-  top: 18px;
+  top: 76px;
   left: 50%;
   transform: translate(-50%, -12px);
   z-index: 30;
@@ -1607,6 +1862,234 @@ body,
 .toast.is-visible {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+
+/* --- Barra flotante Clear Glass de Medición de distancias --- */
+.measure-bar {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 18px;
+  user-select: none;
+  max-width: calc(100vw - 140px);
+}
+
+.measure-bar[hidden] {
+  display: none;
+}
+
+.measure-bar-readout {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.measure-bar-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(24, 24, 27, 0.22);
+}
+
+.measure-bar-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.measure-bar-values {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.18;
+}
+
+.measure-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.67rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.measure-count-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 0.62rem;
+  font-weight: 600;
+  display: inline-grid;
+  place-items: center;
+}
+
+.measure-count-badge[hidden] {
+  display: none;
+}
+
+.measure-bar-numbers {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.measure-total {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.measure-segment {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.measure-segment[hidden] {
+  display: none;
+}
+
+.measure-units .seg-btn {
+  padding: 4px 8px;
+  font-size: 0.7rem;
+}
+
+.measure-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.measure-icon-btn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-primary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.measure-icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.measure-icon-btn:hover:not(:disabled) {
+  background: var(--glass-hover);
+  color: var(--accent-hover);
+}
+
+.measure-icon-btn:disabled {
+  color: var(--text-muted);
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Etiquetas Clear Glass de distancia sobre el mapa */
+.measure-tooltip {
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow-sm);
+  border-radius: 12px;
+  padding: 4px 9px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.measure-tooltip[hidden] {
+  display: none;
+}
+
+.measure-tooltip-live {
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 5px 10px;
+}
+
+.measure-tooltip-final {
+  pointer-events: auto;
+  padding: 4px 5px 4px 10px;
+}
+
+.mt-total {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.mt-seg {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.mt-hint {
+  font-size: 0.63rem;
+  color: var(--text-muted);
+}
+
+.mt-remove-btn {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(24, 24, 27, 0.08);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.mt-remove-btn:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.measure-segment-tag {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* --- Barra flotante de navegación (Derecha) --- */

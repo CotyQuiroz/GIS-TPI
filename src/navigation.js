@@ -2,7 +2,7 @@ import {fromLonLat, toLonLat} from 'ol/proj';
 import TileLayer from 'ol/layer/Tile';
 import OSM from 'ol/source/OSM';
 import {ScaleLine, OverviewMap} from 'ol/control';
-import {DragPan, DragZoom} from 'ol/interaction';
+import {DragPan, DragZoom, DoubleClickZoom} from 'ol/interaction';
 import {always} from 'ol/events/condition';
 import {INITIAL_VIEW} from './config.js';
 
@@ -111,11 +111,16 @@ export function setupNavigation(map) {
     });
   }
 
-  // --- Modos de interacción: Paneo vs Zoom por ventana ---
+  // --- Modos de interacción: Paneo, Zoom por ventana, Consultas y Medición ---
   const dragPanInteraction = map
     .getInteractions()
     .getArray()
     .find((interaction) => interaction instanceof DragPan);
+
+  const doubleClickZoomInteraction = map
+    .getInteractions()
+    .getArray()
+    .find((interaction) => interaction instanceof DoubleClickZoom);
 
   const boxZoomInteraction = new DragZoom({
     condition: always,
@@ -133,6 +138,7 @@ export function setupNavigation(map) {
     'zoom-box': 'Zoom por ventana · Arrastrá un área (Esc para salir)',
     'query-point': 'Consulta por punto · Hacé clic en el mapa (Esc para salir)',
     'query-box': 'Consulta por rectángulo · Arrastrá un área (Esc para salir)',
+    'measure-distance': 'Medir distancia · Clic para agregar puntos, doble clic para finalizar',
   };
 
   function setNavigationMode(mode, notify = false) {
@@ -141,10 +147,15 @@ export function setupNavigation(map) {
     const isZoomBox = mode === 'zoom-box';
     const isQueryPoint = mode === 'query-point';
     const isQueryBox = mode === 'query-box';
+    const isMeasure = mode === 'measure-distance';
 
-    // En modo paneo y consulta por punto se puede arrastrar el mapa; en zoom-box y query-box no
+    // En paneo, consulta por punto y medición se puede arrastrar el mapa
     if (dragPanInteraction) {
-      dragPanInteraction.setActive(isPan || isQueryPoint);
+      dragPanInteraction.setActive(isPan || isQueryPoint || isMeasure);
+    }
+    // En medición desactivamos DoubleClickZoom para que doble clic finalice la línea sin hacer zoom
+    if (doubleClickZoomInteraction) {
+      doubleClickZoomInteraction.setActive(!isMeasure);
     }
     boxZoomInteraction.setActive(isZoomBox);
 
@@ -153,7 +164,7 @@ export function setupNavigation(map) {
     btnPan.setAttribute('aria-pressed', String(isPan));
     btnZoomBox.setAttribute('aria-pressed', String(isZoomBox));
 
-    mapElement.classList.toggle('mode-zoom-box', isZoomBox || isQueryBox);
+    mapElement.classList.toggle('mode-zoom-box', isZoomBox || isQueryBox || isMeasure);
     mapElement.classList.toggle('mode-query-point', isQueryPoint);
     hudMode.textContent = MODE_LABELS[mode] || 'Paneo';
 
@@ -166,6 +177,8 @@ export function setupNavigation(map) {
         showToast('Hacé clic en el mapa para consultar atributos (Esc para volver)');
       } else if (isQueryBox) {
         showToast('Arrastrá un rectángulo para consultar elementos (Esc para volver)');
+      } else if (isMeasure) {
+        showToast('Hacé clic para trazar puntos y doble clic para finalizar (Esc para salir)');
       }
     }
 
