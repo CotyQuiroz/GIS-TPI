@@ -1,0 +1,613 @@
+import VectorLayer from 'ol/layer/Vector';
+import VectorSource from 'ol/source/Vector';
+import GeoJSON from 'ol/format/GeoJSON';
+import {transformExtent} from 'ol/proj';
+import {createEmpty, extend as extendExtent, isEmpty as isExtentEmpty} from 'ol/extent';
+import {Style, Stroke, Fill, Circle as CircleStyle} from 'ol/style';
+
+import {GEOSERVER_CONFIG} from './config.js';
+import {ALLOWED_LAYERS, translateQueryToSpatialPlan} from '../aiQuery.js';
+import {animatePanel} from './panelMotion.js';
+
+const MAX_AI_WFS_FEATURES = 600;
+
+const HEAVY_WMS_ONLY_WHEN_INCLUDE = new Set([
+  'red_vial',
+  'vias_secundarias',
+  'curso_de_agua_hid',
+  'curvas_de_nivel',
+  'espejo_de_agua_hid',
+  'localidades',
+  'puntos_de_alturas_topograficas',
+  'puntos_del_terreno',
+]);
+
+function pickFeatureName(props) {
+  if (!props) return null;
+  for (const key of ['nombre', 'provincia', 'fna', 'nam', 'tipo']) {
+    const val = props[key];
+    if (val !== null && val !== undefined) {
+      const s = String(val).trim();
+      if (s && s.toLowerCase() !== 'sin nombre' && s !== '0') {
+        return s;
+      }
+    }
+  }
+  return null;
+}
+
+function extractOwsExceptionText(xmlText) {
+  const match = xmlText.match(/<[^>]*ExceptionText[^>]*>([\s\S]*?)<\/[^>]*ExceptionText>/i);
+  return match ? match[1].trim() : xmlText.slice(0, 240);
+}
+
+/**
+ * Configura el asistente de chat IA espacial con guardrails de verificación:
+ * - Lista blanca estricta de capas reales (ALLOWED_LAYERS)
+ * - Detección de respuestas XML <ows:ExceptionReport> silenciosas (HTTP 200) de GeoServer
+ * - Conteo real de elementos devueltos por PostGIS / GeoServer (sin inventar números)
+ * - Transparencia completa en pantalla: muestra Capa + Filtro CQL o consulta SQL PostGIS verificable
+ *
+ * @param {import('ol/Map').default} map
+ * @param {{ getLayers: () => any[], setLayerVisible: (id: string, visible: boolean) => void, isPanelOpen: () => boolean }} layerManager
+ * @param {{ showToast: (msg: string) => void }} navController
+ */
+export function setupAIAssistant(map, layerManager, navController) {
+  const view = map.getView();
+  const geojsonFormat = new GeoJSON();
+
+  // --- Referencias al DOM ---
+  const aiShell = document.getElementById('ai-assistant');
+  const aiForm = document.getElementById('ai-form');
+  const aiInput = document.getElementById('ai-input');
+  const aiSubmitBtn = document.getElementById('ai-submit-btn');
+  const aiClearBtn = document.getElementById('ai-clear-btn');
+  const aiToggleDrawerBtn = document.getElementById('ai-toggle-drawer-btn');
+  const aiDrawer = document.getElementById('ai-drawer');
+  const aiMessagesEl = document.getElementById('ai-messages');
+  const aiSuggestions = document.querySelectorAll('[data-ai-prompt]');
+
+  // --- Capa vectorial 1: Geometría de contexto (ej. buffer de 10 km + ruta de referencia) ---
+  const aiContextSource = new VectorSource();
+  const aiContextLayer = new VectorLayer({
+    source: aiContextSource,
+    zIndex: 94,
+    style: [
+      new Style({
+        fill: new Fill({
+          color: 'rgba(14, 165, 233, 0.12)',
+        }),
+        stroke: new Stroke({
+          color: 'rgba(2, 132, 199, 0.78)',
+          width: 2.2,
+          lineDash: [7, 5],
+          lineCap: 'round',
+        }),
+      }),
+    ],
+  });
+  map.addLayer(aiContextLayer);
+
+  // --- Capa vectorial 2: Resultados principales resaltados ---
+  const aiHighlightSource = new VectorSource();
+  const aiHighlightLayer = new VectorLayer({
+    source: aiHighlightSource,
+    zIndex: 96,
+    style: [
+      new Style({
+        stroke: new Stroke({
+          color: 'rgba(255, 255, 255, 0.95)',
+          width: 7,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }),
+      }),
+      new Style({
+        fill: new Fill({
+          color: 'rgba(14, 165, 233, 0.25)',
+        }),
+        stroke: new Stroke({
+          color: '#0284c7',
+          width: 3.8,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }),
+        image: new CircleStyle({
+          radius: 7.5,
+          fill: new Fill({color: '#0284c7'}),
+          stroke: new Stroke({color: '#ffffff', width: 2.6}),
+        }),
+      }),
+    ],
+  });
+  map.addLayer(aiHighlightLayer);
+
+  // --- Estado ---
+  /** @type {Array<{role: 'user' | 'model', text: string}>} */
+  const chatHistory = [];
+  let isBusy = false;
+  let lastMatchedExtent = null;
+
+  function setDrawerOpen(open) {
+    animatePanel(aiDrawer, open, {durationMs: 280});
+    aiToggleDrawerBtn.classList.toggle('is-open', open);
+    aiToggleDrawerBtn.setAttribute('aria-expanded', String(open));
+  }
+
+  // Si se abre una herramienta como Medir distancia, plegamos la bandeja del chat para no superponer barras
+  if (navController && typeof navController.onModeChange === 'function') {
+    navController.onModeChange((mode) => {
+      if (mode !== 'pan' && !aiDrawer.hidden) {
+        setDrawerOpen(false);
+      }
+    });
+  }
+
+  function updateClearVisibility() {
+    const hasHighlights =
+      aiHighlightSource.getFeatures().length > 0 ||
+      aiContextSource.getFeatures().length > 0;
+    const hasMessages = chatHistory.length > 0;
+    aiClearBtn.hidden = !hasHighlights && !hasMessages;
+    aiToggleDrawerBtn.hidden = !hasMessages;
+  }
+
+  function appendMessage(role, htmlContent, options = {}) {
+    const {extentToZoom = null, sqlToInspect = ''} = options;
+    const msg = document.createElement('div');
+    msg.className = `ai-msg ai-msg-${role}`;
+
+    const content = document.createElement('div');
+    content.className = 'ai-msg-body';
+    content.innerHTML = htmlContent;
+    msg.appendChild(content);
+
+    const hasZoom = extentToZoom && !isExtentEmpty(extentToZoom);
+    const hasSql = Boolean(sqlToInspect);
+
+    if (hasZoom || hasSql) {
+      const actions = document.createElement('div');
+      actions.className = 'ai-msg-actions';
+
+      if (hasZoom) {
+        const zoomBtn = document.createElement('button');
+        zoomBtn.type = 'button';
+        zoomBtn.className = 'ai-chip-btn';
+        zoomBtn.textContent = 'Acercar al resultado';
+        const savedExtent = [...extentToZoom];
+        zoomBtn.addEventListener('click', () => {
+          view.fit(savedExtent, {
+            padding: [90, 90, 90, layerManager.isPanelOpen() ? 380 : 90],
+            maxZoom: 13.5,
+            duration: 650,
+          });
+        });
+        actions.appendChild(zoomBtn);
+      }
+
+      if (hasSql) {
+        const sqlBtn = document.createElement('button');
+        sqlBtn.type = 'button';
+        sqlBtn.className = 'ai-chip-btn';
+        sqlBtn.textContent = 'Ver SQL PostGIS';
+
+        const sqlPre = document.createElement('pre');
+        sqlPre.className = 'ai-sql-preview';
+        sqlPre.textContent = sqlToInspect;
+        sqlPre.hidden = true;
+
+        sqlBtn.addEventListener('click', () => {
+          const willShow = sqlPre.hidden;
+          sqlPre.hidden = !willShow;
+          sqlBtn.textContent = willShow ? 'Ocultar SQL' : 'Ver SQL PostGIS';
+        });
+
+        actions.appendChild(sqlBtn);
+        msg.appendChild(actions);
+        msg.appendChild(sqlPre);
+      } else {
+        msg.appendChild(actions);
+      }
+    }
+
+    aiMessagesEl.appendChild(msg);
+    aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  async function fetchSpatialSql(sql, contextSql = '') {
+    const res = await fetch('/api/spatial-sql', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({sql, contextSql}),
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      throw new Error(payload.error || `Error HTTP ${res.status} en PostGIS`);
+    }
+    return payload;
+  }
+
+  /**
+   * Consulta GeoServer WFS validando lista blanca de capas y detectando XML ExceptionReport silenciosos.
+   */
+  async function fetchWfsFeatures(qualifiedLayer, cqlFilter) {
+    if (!ALLOWED_LAYERS.has(qualifiedLayer)) {
+      throw new Error(`Capa inexistente o no permitida: ${qualifiedLayer}`);
+    }
+
+    const params = new URLSearchParams({
+      service: 'WFS',
+      version: '1.0.0',
+      request: 'GetFeature',
+      typeName: qualifiedLayer,
+      outputFormat: 'application/json',
+      srsName: 'EPSG:4326',
+      maxFeatures: String(MAX_AI_WFS_FEATURES),
+    });
+
+    if (cqlFilter && cqlFilter.trim().toUpperCase() !== 'INCLUDE') {
+      params.set('CQL_FILTER', cqlFilter);
+    }
+
+    const res = await fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`);
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+
+    if (!res.ok || !contentType.includes('application/json')) {
+      const errorBody = await res.text();
+      const detail = extractOwsExceptionText(errorBody);
+      console.error('GeoServer CQL Error:', errorBody);
+      throw new Error(
+        `GeoServer rechazó el filtro CQL (${cqlFilter}) en ${qualifiedLayer}: ${detail}`
+      );
+    }
+
+    const geojson = await res.json();
+    const features = geojsonFormat.readFeatures(geojson, {
+      dataProjection: 'EPSG:4326',
+      featureProjection: view.getProjection(),
+    });
+
+    const totalMatched =
+      typeof geojson.totalFeatures === 'number'
+        ? geojson.totalFeatures
+        : features.length;
+
+    return {features, rawFeatures: geojson.features || [], totalMatched};
+  }
+
+  function summarizeSampleNames(rawFeatures, maxNames = 6) {
+    const unique = [];
+    const seen = new Set();
+    for (const f of rawFeatures || []) {
+      const name = pickFeatureName(f.properties);
+      if (name && !seen.has(name.toLowerCase())) {
+        seen.add(name.toLowerCase());
+        unique.push(name);
+        if (unique.length >= maxNames) break;
+      }
+    }
+    if (!unique.length) return '';
+    const extra = rawFeatures.length - unique.length;
+    return `${unique.map(escapeHtml).join(', ')}${extra > 0 ? ` y ${extra} más` : ''}`;
+  }
+
+  async function executeSpatialSqlPlan(plan, originalQuestion) {
+    let activePlan = plan;
+    let sqlResult;
+
+    try {
+      sqlResult = await fetchSpatialSql(activePlan.sql, activePlan.context_sql);
+    } catch (sqlErr) {
+      const repairPrompt = `La consulta SQL anterior para "${originalQuestion}" falló en PostgreSQL con este error: "${sqlErr.message}". Corregí el SQL respetando las columnas reales del esquema y devolvé el JSON corregido.`;
+      activePlan = await translateQueryToSpatialPlan(repairPrompt, [
+        ...chatHistory,
+        {role: 'user', text: originalQuestion},
+        {role: 'model', text: JSON.stringify(activePlan)},
+      ]);
+      if (activePlan.mode !== 'spatial_sql' || !activePlan.sql) {
+        throw sqlErr;
+      }
+      sqlResult = await fetchSpatialSql(activePlan.sql, activePlan.context_sql);
+    }
+
+    for (const rawId of activePlan.activate_layers || []) {
+      const shortId = String(rawId).replace(/^.*:/, '').trim();
+      if (HEAVY_WMS_ONLY_WHEN_INCLUDE.has(shortId)) continue;
+      const exists = layerManager.getLayers().find((l) => l.id === shortId);
+      if (exists) {
+        layerManager.setLayerVisible(shortId, true);
+      }
+    }
+
+    const mainGeojson = sqlResult.geojson || {features: [], totalFeatures: 0};
+    const contextGeojson = sqlResult.contextGeojson;
+
+    const features = geojsonFormat.readFeatures(mainGeojson, {
+      dataProjection: 'EPSG:4326',
+      featureProjection: view.getProjection(),
+    });
+
+    const contextFeatures = contextGeojson
+      ? geojsonFormat.readFeatures(contextGeojson, {
+          dataProjection: 'EPSG:4326',
+          featureProjection: view.getProjection(),
+        })
+      : [];
+
+    const combinedExtent = createEmpty();
+
+    if (contextFeatures.length > 0) {
+      aiContextSource.addFeatures(contextFeatures);
+      for (const cf of contextFeatures) {
+        const g = cf.getGeometry();
+        if (g) extendExtent(combinedExtent, g.getExtent());
+      }
+    }
+
+    if (features.length > 0) {
+      aiHighlightSource.addFeatures(features);
+      for (const f of features) {
+        const g = f.getGeometry();
+        if (g) extendExtent(combinedExtent, g.getExtent());
+      }
+    }
+
+    const totalMatched =
+      typeof mainGeojson.totalFeatures === 'number'
+        ? mainGeojson.totalFeatures
+        : features.length;
+
+    return {
+      plan: activePlan,
+      totalHighlighted: features.length,
+      totalMatched,
+      activatedOnlyCount: 0,
+      combinedExtent,
+      sampleNames: summarizeSampleNames(mainGeojson.features || []),
+      auditLineHtml: `Motor: <code>PostGIS Spatial SQL</code> · Resultados: <strong>${totalMatched}</strong>`,
+      sqlUsed: activePlan.sql,
+    };
+  }
+
+  async function executeWfsPlanOnce(plan) {
+    const queries = Array.isArray(plan.queries) ? plan.queries : [];
+    const combinedExtent = createEmpty();
+    let totalHighlighted = 0;
+    let totalMatchedCount = 0;
+    let activatedOnlyCount = 0;
+    const allRawFeatures = [];
+    const auditParts = [];
+
+    for (const q of queries) {
+      if (!q?.layer) continue;
+      const qualified = q.layer.includes(':')
+        ? q.layer
+        : `${GEOSERVER_CONFIG.workspace}:${q.layer}`;
+      const shortId = qualified.split(':')[1];
+      const cql = (q.cql_filter || 'INCLUDE').trim();
+      const isInclude = cql.toUpperCase() === 'INCLUDE';
+
+      if (!ALLOWED_LAYERS.has(qualified)) {
+        throw new Error(`Capa inexistente o no permitida: ${qualified}`);
+      }
+
+      const managed = layerManager.getLayers().find((l) => l.id === shortId);
+      if (isInclude) {
+        if (managed && q.activate_layer !== false) {
+          layerManager.setLayerVisible(shortId, true);
+        }
+        if (HEAVY_WMS_ONLY_WHEN_INCLUDE.has(shortId)) {
+          activatedOnlyCount += 1;
+          if (managed?.bbox?.length === 4) {
+            const layerExt = transformExtent(
+              managed.bbox,
+              'EPSG:4326',
+              view.getProjection()
+            );
+            extendExtent(combinedExtent, layerExt);
+          }
+          auditParts.push(`Capa: <code>${escapeHtml(qualified)}</code> · Filtro: <code>INCLUDE</code> (WMS activo)`);
+          continue;
+        }
+      } else if (
+        managed &&
+        !HEAVY_WMS_ONLY_WHEN_INCLUDE.has(shortId) &&
+        q.activate_layer !== false
+      ) {
+        layerManager.setLayerVisible(shortId, true);
+      }
+
+      const {features, rawFeatures, totalMatched} = await fetchWfsFeatures(
+        qualified,
+        cql
+      );
+      totalHighlighted += features.length;
+      totalMatchedCount += totalMatched;
+      allRawFeatures.push(...rawFeatures);
+
+      if (features.length > 0) {
+        aiHighlightSource.addFeatures(features);
+        for (const f of features) {
+          const g = f.getGeometry();
+          if (g) extendExtent(combinedExtent, g.getExtent());
+        }
+      }
+
+      const countStr =
+        totalMatched > features.length
+          ? `${features.length} mostrados de ${totalMatched}`
+          : String(totalMatched);
+      auditParts.push(
+        `Capa: <code>${escapeHtml(qualified)}</code> · Filtro: <code>${escapeHtml(cql)}</code> · Resultados: <strong>${countStr}</strong>`
+      );
+    }
+
+    return {
+      plan,
+      totalHighlighted,
+      totalMatched: totalMatchedCount,
+      activatedOnlyCount,
+      combinedExtent,
+      sampleNames: summarizeSampleNames(allRawFeatures),
+      auditLineHtml: auditParts.join('<br/>'),
+      sqlUsed: '',
+    };
+  }
+
+  async function executeWfsPlan(plan, originalQuestion) {
+    try {
+      return await executeWfsPlanOnce(plan);
+    } catch (wfsErr) {
+      // Auto-corrección si GeoServer rechaza el CQL o la capa
+      aiHighlightSource.clear();
+      const repairPrompt = `El filtro WFS anterior para "${originalQuestion}" falló con este error: "${wfsErr.message}". Corregí el nombre de capa o la sintaxis ECQL usando únicamente capas y columnas reales del esquema.`;
+      const repaired = await translateQueryToSpatialPlan(repairPrompt, [
+        ...chatHistory,
+        {role: 'user', text: originalQuestion},
+        {role: 'model', text: JSON.stringify(plan)},
+      ]);
+      if (repaired.mode === 'spatial_sql') {
+        return executeSpatialSqlPlan(repaired, originalQuestion);
+      }
+      return executeWfsPlanOnce(repaired);
+    }
+  }
+
+  async function runAISpatialQuery(questionText) {
+    const question = questionText.trim();
+    if (!question || isBusy) return;
+
+    isBusy = true;
+    aiSubmitBtn.disabled = true;
+    aiShell.classList.add('is-loading');
+    setDrawerOpen(true);
+
+    appendMessage('user', escapeHtml(question));
+    aiInput.value = '';
+
+    const thinkingEl = document.createElement('div');
+    thinkingEl.className = 'ai-msg ai-msg-model is-thinking';
+    thinkingEl.innerHTML = `<div class="ai-msg-body">Ejecutando consulta espacial verificada…</div>`;
+    aiMessagesEl.appendChild(thinkingEl);
+    aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
+
+    try {
+      const initialPlan = await translateQueryToSpatialPlan(question, chatHistory);
+
+      aiHighlightSource.clear();
+      aiContextSource.clear();
+
+      const outcome =
+        initialPlan.mode === 'spatial_sql'
+          ? await executeSpatialSqlPlan(initialPlan, question)
+          : await executeWfsPlan(initialPlan, question);
+
+      thinkingEl.remove();
+
+      chatHistory.push({role: 'user', text: question});
+      chatHistory.push({
+        role: 'model',
+        text: JSON.stringify(outcome.plan),
+      });
+
+      if (outcome.totalHighlighted === 0 && outcome.activatedOnlyCount === 0) {
+        appendMessage(
+          'model',
+          `<strong>${escapeHtml(outcome.plan.summary)}</strong>
+           <span class="ai-msg-meta">${outcome.auditLineHtml}</span>`,
+          {sqlToInspect: outcome.sqlUsed}
+        );
+      } else {
+        if (!isExtentEmpty(outcome.combinedExtent)) {
+          lastMatchedExtent = [...outcome.combinedExtent];
+          view.fit(outcome.combinedExtent, {
+            padding: [90, 90, 90, layerManager.isPanelOpen() ? 380 : 90],
+            maxZoom: 13.5,
+            duration: 700,
+          });
+        }
+
+        const namesLine = outcome.sampleNames
+          ? `<span class="ai-msg-samples">${outcome.sampleNames}</span>`
+          : '';
+
+        appendMessage(
+          'model',
+          `<strong>${escapeHtml(outcome.plan.summary)}</strong>
+           ${namesLine}
+           <span class="ai-msg-meta">${outcome.auditLineHtml}</span>`,
+          {
+            extentToZoom: lastMatchedExtent,
+            sqlToInspect: outcome.sqlUsed,
+          }
+        );
+      }
+    } catch (error) {
+      console.error('AI Spatial Query Error:', error);
+      thinkingEl.remove();
+      appendMessage(
+        'model',
+        `<span class="ai-msg-error">${escapeHtml(
+          error.message || 'Ocurrió un error al procesar la consulta espacial.'
+        )}</span>`
+      );
+      navController.showToast('Error al ejecutar la consulta espacial');
+    } finally {
+      isBusy = false;
+      aiSubmitBtn.disabled = false;
+      aiShell.classList.remove('is-loading');
+      updateClearVisibility();
+    }
+  }
+
+  // --- Eventos de interfaz ---
+  aiForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    runAISpatialQuery(aiInput.value);
+  });
+
+  aiInput.addEventListener('focus', () => {
+    if (chatHistory.length > 0 || aiDrawer.hidden) {
+      setDrawerOpen(true);
+    }
+  });
+
+  aiToggleDrawerBtn.addEventListener('click', () => {
+    setDrawerOpen(aiDrawer.hidden);
+  });
+
+  aiClearBtn.addEventListener('click', () => {
+    aiHighlightSource.clear();
+    aiContextSource.clear();
+    chatHistory.length = 0;
+    lastMatchedExtent = null;
+    aiMessagesEl.innerHTML = '';
+    aiInput.value = '';
+    setDrawerOpen(false);
+    updateClearVisibility();
+  });
+
+  aiSuggestions.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const prompt = chip.dataset.aiPrompt || '';
+      if (prompt) {
+        runAISpatialQuery(prompt);
+      }
+    });
+  });
+
+  map.on('pointerdown', () => {
+    if (!aiDrawer.hidden && !isBusy) {
+      setDrawerOpen(false);
+    }
+  });
+
+  updateClearVisibility();
+}

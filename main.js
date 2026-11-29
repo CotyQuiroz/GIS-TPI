@@ -1,19 +1,20 @@
 import 'ol/ol.css';
 import './style.css';
 
-import {Map, View} from 'ol';
-import {fromLonLat} from 'ol/proj';
-import {defaults as defaultControls, Attribution} from 'ol/control';
-import {defaults as defaultInteractions} from 'ol/interaction';
+import { Map, View } from 'ol';
+import { fromLonLat } from 'ol/proj';
+import { defaults as defaultControls, Attribution } from 'ol/control';
+import { defaults as defaultInteractions } from 'ol/interaction';
 
-import {INITIAL_VIEW} from './src/config.js';
-import {setupNavigation} from './src/navigation.js';
-import {setupLayers} from './src/layers.js';
-import {setupLegend} from './src/legend.js';
-import {setupQuery} from './src/query.js';
-import {setupMeasure} from './src/measure.js';
-import {setupFeatureEditor} from './src/editor.js';
-import {setupCustomSelects} from './src/customSelect.js';
+import { INITIAL_VIEW } from './src/config.js';
+import { setupNavigation } from './src/navigation.js';
+import { setupLayers } from './src/layers.js';
+import { setupLegend } from './src/legend.js';
+import { setupQuery } from './src/query.js';
+import { setupMeasure } from './src/measure.js';
+import { setupFeatureEditor } from './src/editor.js';
+import { setupCustomSelects } from './src/customSelect.js';
+import { setupAIAssistant } from './src/aiAssistant.js';
 
 /**
  * Controlador compartido para las pestañas del panel izquierdo (Capas | Leyenda | Consulta).
@@ -101,3 +102,4 @@ const editorController = setupFeatureEditor(map, layerManager, navController);
 setupQuery(map, layerManager, navController, dashboardTabs, editorController);
 setupMeasure(map, navController);
 setupCustomSelects();
+setupAIAssistant(map, layerManager, navController);

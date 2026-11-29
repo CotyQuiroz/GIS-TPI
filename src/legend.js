@@ -5,20 +5,6 @@ import {LAYER_CATEGORIES} from './layerCatalog.js';
 // Estándar OGC para tamaño de píxel (0.28 mm = 0.00028 m, equivalente a ~90.7 DPI)
 const OGC_PIXEL_SIZE_METERS = 0.00028;
 
-const PRESET_SCALES = [
-  {label: '1:20.000.000', value: 20000000},
-  {label: '1:10.000.000', value: 10000000},
-  {label: '1:5.000.000', value: 5000000},
-  {label: '1:2.000.000', value: 2000000},
-  {label: '1:1.000.000', value: 1000000},
-  {label: '1:500.000', value: 500000},
-  {label: '1:250.000', value: 250000},
-  {label: '1:100.000', value: 100000},
-  {label: '1:50.000', value: 50000},
-  {label: '1:25.000', value: 25000},
-  {label: '1:10.000', value: 10000},
-];
-
 /**
  * Calcula el denominador de escala cartográfica actual (1 : N) según latitud y resolución.
  * @param {import('ol/Map').default} map
@@ -237,8 +223,6 @@ export function setupLegend(map, layerManager, dashboardTabs) {
 
   // --- Referencias al DOM ---
   const legendBadge = document.getElementById('legend-active-badge');
-  const legendScaleReadout = document.getElementById('legend-scale-readout');
-  const legendScaleSelect = document.getElementById('legend-scale-select');
   const legendListEl = document.getElementById('legend-list');
   const hudScaleEl = document.getElementById('hud-scale');
 
@@ -272,25 +256,7 @@ export function setupLegend(map, layerManager, dashboardTabs) {
     return promise;
   }
 
-  // --- Poblar selector de escalas predefinidas ---
-  if (legendScaleSelect) {
-    for (const preset of PRESET_SCALES) {
-      const opt = document.createElement('option');
-      opt.value = String(preset.value);
-      opt.textContent = preset.label;
-      legendScaleSelect.appendChild(opt);
-    }
-
-    legendScaleSelect.addEventListener('change', () => {
-      const value = Number(legendScaleSelect.value);
-      if (value > 0) {
-        setMapScaleDenominator(map, value);
-        legendScaleSelect.value = '';
-      }
-    });
-  }
-
-  // --- Actualización en vivo de la escala de visualización ---
+  // --- Actualización en vivo de la escala en el HUD inferior ---
   let currentScale = getMapScaleDenominator(map);
 
   function updateScaleDisplays() {
@@ -299,9 +265,6 @@ export function setupLegend(map, layerManager, dashboardTabs) {
 
     if (hudScaleEl) {
       hudScaleEl.textContent = formatted;
-    }
-    if (legendScaleReadout) {
-      legendScaleReadout.textContent = formatted;
     }
 
     if (dashboardTabs.getActiveTab() === 'legend') {

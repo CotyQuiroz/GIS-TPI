@@ -1,7 +1,8 @@
 import TileLayer from 'ol/layer/Tile';
+import ImageLayer from 'ol/layer/Image';
 import OSM from 'ol/source/OSM';
 import XYZ from 'ol/source/XYZ';
-import TileWMS from 'ol/source/TileWMS';
+import ImageWMS from 'ol/source/ImageWMS';
 import WMSCapabilities from 'ol/format/WMSCapabilities';
 import {transformExtent} from 'ol/proj';
 
@@ -9,43 +10,47 @@ import {GEOSERVER_CONFIG} from './config.js';
 import {LAYER_CATEGORIES, getLayerMetadata} from './layerCatalog.js';
 
 /**
- * Configura el gestor de capas base + capas dinámicas WMS desde GeoServer (PostGIS):
- * - Carga automática mediante WMS GetCapabilities
- * - Activación / desactivación individual
- * - Control de opacidad por capa activa
- * - Zoom a la extensión de cada capa
- * - Simbología en vivo (GetLegendGraphic)
- * - Agrupación temática, búsqueda y filtro de activas
- * - Selector de mapa base (OSM, Claro Esri sin API key, Sin mapa base)
- * - Lengüeta lateral con animación elástica para ocultar / mostrar el panel
+ * Configura el gestor de capas base + renderizado optimizado de capas WMS desde GeoServer (PostGIS):
+ * - Capas base con `preload: Infinity` y caché ampliada para eliminar cuadros grises al hacer zoom
+ * - Motor compuesto `ImageWMS` (`image/png8`, `ratio: 1`): fusiona todas las capas activas al 100% de opacidad
+ *   en UNA SOLA petición HTTP a GeoServer (evitando el cuello de botella de cientos de teselas sueltas y huecos rotos),
+ *   y desacopla automáticamente cualquier capa a la que se le ajuste una opacidad personalizada (< 100%)
+ * - Indicador sutil de carga en el borde superior mientras GeoServer renderiza vistas pesadas
  *
  * @param {import('ol/Map').default} map
  */
 export function setupLayers(map) {
-  // --- Capas base ---
+  // --- Capas base (preload: Infinity mantiene teselas padre escaladas mientras cargan las nuevas) ---
   const basemaps = {
     osm: new TileLayer({
-      source: new OSM(),
+      preload: Infinity,
+      source: new OSM({
+        cacheSize: 512,
+      }),
       visible: true,
       zIndex: 0,
       properties: {id: 'basemap-osm', isBasemap: true},
     }),
     satellite: new TileLayer({
+      preload: Infinity,
       source: new XYZ({
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         attributions: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics',
         maxZoom: 19,
+        cacheSize: 512,
       }),
       visible: false,
       zIndex: 0,
       properties: {id: 'basemap-satellite', isBasemap: true},
     }),
     plain: new TileLayer({
+      preload: Infinity,
       className: 'ol-layer basemap-plain-layer',
       source: new XYZ({
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}',
         attributions: 'Tiles &copy; Esri &mdash; USGS, NOAA',
         maxZoom: 13,
+        cacheSize: 512,
       }),
       visible: false,
       zIndex: 0,
@@ -56,6 +61,48 @@ export function setupLayers(map) {
   map.addLayer(basemaps.osm);
   map.addLayer(basemaps.satellite);
   map.addLayer(basemaps.plain);
+
+  // --- Indicador sutil de carga de imágenes WMS ---
+  const loadingBarEl = document.getElementById('map-loading-bar');
+  let pendingLoads = 0;
+
+  function trackImageSource(source) {
+    source.on('imageloadstart', () => {
+      pendingLoads += 1;
+      if (loadingBarEl) loadingBarEl.classList.add('is-active');
+    });
+    const onDone = () => {
+      pendingLoads = Math.max(0, pendingLoads - 1);
+      if (pendingLoads === 0 && loadingBarEl) {
+        loadingBarEl.classList.remove('is-active');
+      }
+    };
+    source.on('imageloadend', onDone);
+    source.on('imageloaderror', onDone);
+  }
+
+  // --- Capa compuesta principal (1 sola petición ImageWMS png8 para todas las capas al 100% de opacidad) ---
+  const compositeSource = new ImageWMS({
+    url: GEOSERVER_CONFIG.wmsUrl,
+    params: {
+      LAYERS: '',
+      FORMAT: 'image/png8',
+      VERSION: '1.1.1',
+      TRANSPARENT: true,
+    },
+    ratio: 1,
+    serverType: 'geoserver',
+    crossOrigin: 'anonymous',
+  });
+  trackImageSource(compositeSource);
+
+  const compositeWmsLayer = new ImageLayer({
+    source: compositeSource,
+    visible: false,
+    zIndex: 25,
+    properties: {id: 'wms-composite'},
+  });
+  map.addLayer(compositeWmsLayer);
 
   // --- Referencias al DOM ---
   const layersShell = document.getElementById('layers-shell');
@@ -74,17 +121,101 @@ export function setupLayers(map) {
   const layersStatusEl = document.getElementById('layers-status');
 
   // --- Estado ---
-  /** @type {Array<{id: string, qualifiedName: string, label: string, category: string, bbox: number[] | null, minScaleDenominator: number | null, maxScaleDenominator: number | null, legendUrl: string, olLayer: TileLayer}>} */
+  /** @type {Array<{id: string, qualifiedName: string, label: string, category: string, zIndex: number, visible: boolean, opacity: number, soloLayer: ImageLayer | null, bbox: number[] | null, minScaleDenominator: number | null, maxScaleDenominator: number | null, legendUrl: string, olLayer: any}>} */
   let managedLayers = [];
   let searchQuery = '';
   let onlyActive = false;
   let isPanelHidden = window.innerWidth < 820;
+  let lastCompositeParam = '';
+  let cacheBustToken = 0;
   const collapsedCategories = new Set();
+  const hiddenLayerIds = new Set([GEOSERVER_CONFIG.editableLayer]);
   const listeners = new Set();
+
+  function getListedLayers() {
+    return managedLayers.filter((item) => !hiddenLayerIds.has(item.id));
+  }
 
   function notifyListeners(didReload = false) {
     for (const fn of listeners) {
       fn(didReload);
+    }
+  }
+
+  // --- Sincronizador del motor compuesto ImageWMS ---
+  function ensureSoloLayer(item) {
+    if (item.soloLayer) return item.soloLayer;
+    const soloSrc = new ImageWMS({
+      url: GEOSERVER_CONFIG.wmsUrl,
+      params: {
+        LAYERS: item.qualifiedName,
+        FORMAT: 'image/png8',
+        VERSION: '1.1.1',
+        TRANSPARENT: true,
+      },
+      ratio: 1,
+      serverType: 'geoserver',
+      crossOrigin: 'anonymous',
+    });
+    trackImageSource(soloSrc);
+
+    const soloLayer = new ImageLayer({
+      source: soloSrc,
+      visible: false,
+      opacity: item.opacity,
+      zIndex: item.zIndex,
+      properties: {id: `solo-${item.id}`},
+    });
+    map.addLayer(soloLayer);
+    item.soloLayer = soloLayer;
+    return soloLayer;
+  }
+
+  function syncWmsRendering(forceBust = false) {
+    if (forceBust) {
+      cacheBustToken = Date.now();
+    }
+
+    const activeListed = getListedLayers().filter((item) => item.visible);
+
+    // Capas con opacidad 100% van fusionadas en una única petición HTTP ordenada por zIndex (abajo -> arriba)
+    const opaqueItems = activeListed
+      .filter((item) => item.opacity >= 0.995)
+      .sort((a, b) => a.zIndex - b.zIndex || a.label.localeCompare(b.label, 'es'));
+
+    const translucentIds = new Set(
+      activeListed.filter((item) => item.opacity < 0.995).map((item) => item.id)
+    );
+
+    // Gestionar capas individuales solo para las que tienen opacidad < 100%
+    for (const item of managedLayers) {
+      if (translucentIds.has(item.id)) {
+        const solo = ensureSoloLayer(item);
+        solo.setOpacity(item.opacity);
+        solo.setVisible(true);
+        if (forceBust) {
+          solo.getSource().updateParams({_t: cacheBustToken});
+        }
+      } else if (item.soloLayer) {
+        item.soloLayer.setVisible(false);
+      }
+    }
+
+    // Actualizar la capa compuesta principal
+    if (opaqueItems.length === 0) {
+      compositeWmsLayer.setVisible(false);
+      lastCompositeParam = '';
+    } else {
+      const joinedNames = opaqueItems.map((item) => item.qualifiedName).join(',');
+      if (joinedNames !== lastCompositeParam || forceBust) {
+        const nextParams = {LAYERS: joinedNames};
+        if (cacheBustToken) {
+          nextParams._t = cacheBustToken;
+        }
+        compositeSource.updateParams(nextParams);
+        lastCompositeParam = joinedNames;
+      }
+      compositeWmsLayer.setVisible(true);
     }
   }
 
@@ -93,7 +224,6 @@ export function setupLayers(map) {
     isPanelHidden = hidden;
     layersShell.classList.remove('is-hiding', 'is-showing');
     if (animate) {
-      // Fuerza reflow para reiniciar la animación con rebote
       void layersShell.offsetWidth;
       layersShell.classList.add(hidden ? 'is-hiding' : 'is-showing');
     }
@@ -132,7 +262,7 @@ export function setupLayers(map) {
 
   // --- Contadores y barra de acciones ---
   function updateCounters() {
-    const activeCount = managedLayers.filter((item) => item.olLayer.getVisible()).length;
+    const activeCount = getListedLayers().filter((item) => item.visible).length;
     if (activeCountBadge) {
       activeCountBadge.textContent = String(activeCount);
       activeCountBadge.hidden = activeCount === 0;
@@ -141,7 +271,6 @@ export function setupLayers(map) {
     btnClearAllLayers.disabled = activeCount === 0;
   }
 
-  // --- URL de simbología (GetLegendGraphic) ---
   function buildLegendUrl(qualifiedName) {
     const params = new URLSearchParams({
       REQUEST: 'GetLegendGraphic',
@@ -156,7 +285,6 @@ export function setupLayers(map) {
     return `${GEOSERVER_CONFIG.wmsUrl}?${params.toString()}`;
   }
 
-  // --- Zoom a la extensión de una capa ---
   function zoomToLayer(item) {
     if (!item.bbox || item.bbox.length !== 4) return;
     const view = map.getView();
@@ -168,7 +296,6 @@ export function setupLayers(map) {
     });
   }
 
-  // --- Helper para progreso visual del slider de opacidad ---
   function updateSliderProgress(slider) {
     const min = Number(slider.min) || 0;
     const max = Number(slider.max) || 100;
@@ -179,7 +306,6 @@ export function setupLayers(map) {
 
   // --- Renderizado del árbol de capas (preservando el scroll) ---
   function renderLayersList() {
-    // Guardar posiciones de scroll del contenedor general y de cada categoría
     const outerScrollTop = layersListEl.scrollTop;
     const categoryScrolls = new Map();
     layersListEl.querySelectorAll('.category-items[data-cat-id]').forEach((el) => {
@@ -189,8 +315,8 @@ export function setupLayers(map) {
     updateCounters();
 
     const normalizedQuery = searchQuery.trim().toLowerCase();
-    const filtered = managedLayers.filter((item) => {
-      if (onlyActive && !item.olLayer.getVisible()) return false;
+    const filtered = getListedLayers().filter((item) => {
+      if (onlyActive && !item.visible) return false;
       if (!normalizedQuery) return true;
       return (
         item.label.toLowerCase().includes(normalizedQuery) ||
@@ -210,7 +336,6 @@ export function setupLayers(map) {
       return;
     }
 
-    // Agrupar por categoría preservando el orden definido
     const byCategory = new Map();
     for (const cat of LAYER_CATEGORIES) {
       byCategory.set(cat.id, []);
@@ -226,7 +351,7 @@ export function setupLayers(map) {
       const items = byCategory.get(cat.id);
       if (!items || items.length === 0) continue;
 
-      const activeInCat = items.filter((item) => item.olLayer.getVisible()).length;
+      const activeInCat = items.filter((item) => item.visible).length;
       const isSearching = normalizedQuery.length > 0 || onlyActive;
       const isCollapsed = !isSearching && collapsedCategories.has(cat.id);
 
@@ -234,7 +359,6 @@ export function setupLayers(map) {
       groupEl.className = `layer-category${isCollapsed ? ' is-collapsed' : ''}`;
       groupEl.style.setProperty('--cat-color', cat.color);
 
-      // Encabezado de categoría
       const headerBtn = document.createElement('button');
       headerBtn.type = 'button';
       headerBtn.className = 'category-header';
@@ -266,17 +390,15 @@ export function setupLayers(map) {
       bodyEl.dataset.catId = cat.id;
 
       for (const item of items) {
-        const isVisible = item.olLayer.getVisible();
-        const opacityPercent = Math.round(item.olLayer.getOpacity() * 100);
+        const isVisible = item.visible;
+        const opacityPercent = Math.round(item.opacity * 100);
 
         const rowEl = document.createElement('div');
         rowEl.className = `layer-row${isVisible ? ' is-visible' : ''}`;
 
-        // Fila principal
         const mainEl = document.createElement('div');
         mainEl.className = 'layer-row-main';
 
-        // Etiqueta clicable (toggle)
         const labelBtn = document.createElement('label');
         labelBtn.className = 'layer-toggle-label';
         labelBtn.title = `Tabla PostGIS: ${item.id}`;
@@ -288,7 +410,7 @@ export function setupLayers(map) {
         checkbox.addEventListener('change', () => {
           item.olLayer.setVisible(checkbox.checked);
           renderLayersList();
-          notifyListeners();
+          notifyListeners(false);
         });
 
         const switchTrack = document.createElement('span');
@@ -311,7 +433,6 @@ export function setupLayers(map) {
         labelBtn.append(checkbox, switchTrack, swatch, nameSpan);
         mainEl.appendChild(labelBtn);
 
-        // Botón "Zoom a la capa"
         if (item.bbox) {
           const zoomBtn = document.createElement('button');
           zoomBtn.type = 'button';
@@ -328,10 +449,10 @@ export function setupLayers(map) {
           `;
           zoomBtn.addEventListener('click', (event) => {
             event.stopPropagation();
-            if (!item.olLayer.getVisible()) {
+            if (!item.visible) {
               item.olLayer.setVisible(true);
               renderLayersList();
-              notifyListeners();
+              notifyListeners(false);
             }
             zoomToLayer(item);
           });
@@ -340,7 +461,6 @@ export function setupLayers(map) {
 
         rowEl.appendChild(mainEl);
 
-        // Control de opacidad (visible solo cuando la capa está activa)
         if (isVisible) {
           const opacityWrap = document.createElement('div');
           opacityWrap.className = 'layer-opacity';
@@ -367,7 +487,7 @@ export function setupLayers(map) {
             item.olLayer.setOpacity(val / 100);
             valueSpan.textContent = `${val}%`;
             updateSliderProgress(slider);
-            notifyListeners();
+            notifyListeners(false);
           });
 
           opacityWrap.append(opacityLabel, slider, valueSpan);
@@ -383,7 +503,6 @@ export function setupLayers(map) {
 
     layersListEl.appendChild(fragment);
 
-    // Restaurar posiciones de scroll sin saltos
     layersListEl.scrollTop = outerScrollTop;
     layersListEl.querySelectorAll('.category-items[data-cat-id]').forEach((el) => {
       const saved = categoryScrolls.get(el.dataset.catId);
@@ -399,8 +518,8 @@ export function setupLayers(map) {
     if (preserveState) {
       for (const item of managedLayers) {
         previousState.set(item.id, {
-          visible: item.olLayer.getVisible(),
-          opacity: item.olLayer.getOpacity(),
+          visible: item.visible,
+          opacity: item.opacity,
         });
       }
     }
@@ -423,7 +542,9 @@ export function setupLayers(map) {
       const rawLayers = capabilities?.Capability?.Layer?.Layer || [];
 
       for (const item of managedLayers) {
-        map.removeLayer(item.olLayer);
+        if (item.soloLayer) {
+          map.removeLayer(item.soloLayer);
+        }
       }
       managedLayers = [];
 
@@ -437,41 +558,25 @@ export function setupLayers(map) {
           : `${GEOSERVER_CONFIG.workspace}:${raw.Name}`;
 
         const prev = previousState.get(meta.shortName);
-        const initialVisible = prev
-          ? prev.visible
-          : defaultVisibleSet.has(meta.shortName);
+        const isHidden = hiddenLayerIds.has(meta.shortName);
+        const isUnlockedEditable =
+          meta.shortName === GEOSERVER_CONFIG.editableLayer && !isHidden;
+        const initialVisible = isHidden
+          ? false
+          : prev
+            ? prev.visible
+            : defaultVisibleSet.has(meta.shortName) || isUnlockedEditable;
         const initialOpacity = prev ? prev.opacity : 1;
 
-        const olLayer = new TileLayer({
-          source: new TileWMS({
-            url: GEOSERVER_CONFIG.wmsUrl,
-            params: {
-              LAYERS: qualifiedName,
-              TILED: true,
-              TRANSPARENT: true,
-              FORMAT: 'image/png',
-            },
-            serverType: 'geoserver',
-            crossOrigin: 'anonymous',
-          }),
-          visible: initialVisible,
-          opacity: initialOpacity,
-          zIndex: meta.zIndex,
-          properties: {
-            id: meta.shortName,
-            qualifiedName,
-            title: meta.label,
-            category: meta.category,
-          },
-        });
-
-        map.addLayer(olLayer);
-
-        managedLayers.push({
+        const item = {
           id: meta.shortName,
           qualifiedName,
           label: meta.label,
           category: meta.category,
+          zIndex: meta.zIndex,
+          visible: initialVisible,
+          opacity: initialOpacity,
+          soloLayer: null,
           bbox: Array.isArray(raw.EX_GeographicBoundingBox)
             ? raw.EX_GeographicBoundingBox
             : null,
@@ -482,8 +587,29 @@ export function setupLayers(map) {
             ? raw.MaxScaleDenominator
             : null,
           legendUrl: buildLegendUrl(qualifiedName),
-          olLayer,
-        });
+          olLayer: null,
+        };
+
+        // Adaptador compatible con el resto de los módulos (Legend, Query, Editor, AI)
+        item.olLayer = {
+          getVisible: () => item.visible,
+          setVisible: (v) => {
+            const boolVal = Boolean(v);
+            if (item.visible === boolVal) return;
+            item.visible = boolVal;
+            syncWmsRendering(false);
+          },
+          getOpacity: () => item.opacity,
+          setOpacity: (o) => {
+            const clamped = Math.max(0, Math.min(1, Number(o)));
+            if (Math.abs(item.opacity - clamped) < 0.001) return;
+            item.opacity = clamped;
+            syncWmsRendering(false);
+          },
+          getZIndex: () => item.zIndex,
+        };
+
+        managedLayers.push(item);
       }
 
       managedLayers.sort((a, b) => a.label.localeCompare(b.label, 'es'));
@@ -491,8 +617,8 @@ export function setupLayers(map) {
       if (!preserveState) {
         collapsedCategories.clear();
         const activeCategories = new Set(
-          managedLayers
-            .filter((item) => item.olLayer.getVisible())
+          getListedLayers()
+            .filter((item) => item.visible)
             .map((item) => item.category)
         );
         for (const cat of LAYER_CATEGORIES) {
@@ -502,6 +628,7 @@ export function setupLayers(map) {
         }
       }
 
+      syncWmsRendering(preserveState);
       layersStatusEl.hidden = true;
       renderLayersList();
       notifyListeners(true);
@@ -556,10 +683,11 @@ export function setupLayers(map) {
 
   btnClearAllLayers.addEventListener('click', () => {
     for (const item of managedLayers) {
-      item.olLayer.setVisible(false);
+      item.visible = false;
     }
+    syncWmsRendering(false);
     renderLayersList();
-    notifyListeners();
+    notifyListeners(false);
   });
 
   btnRefreshLayers.addEventListener('click', () => loadGeoServerLayers(true));
@@ -568,18 +696,45 @@ export function setupLayers(map) {
   loadGeoServerLayers(false);
 
   return {
-    getLayers: () => managedLayers,
-    getActiveLayers: () => managedLayers.filter((item) => item.olLayer.getVisible()),
+    getLayers: () => getListedLayers(),
+    getActiveLayers: () => getListedLayers().filter((item) => item.visible),
     isPanelOpen: () => !isPanelHidden,
     openPanel: () => {
       if (isPanelHidden) {
         applyPanelState(false, true);
       }
     },
-    setLayerVisible: (id, visible) => {
+    setLayerListed: (id, listed) => {
+      const wasHidden = hiddenLayerIds.has(id);
+      if (listed) {
+        hiddenLayerIds.delete(id);
+      } else {
+        hiddenLayerIds.add(id);
+      }
+
       const target = managedLayers.find((item) => item.id === id);
-      if (target && target.olLayer.getVisible() !== visible) {
-        target.olLayer.setVisible(visible);
+      if (target) {
+        if (listed && wasHidden) {
+          target.visible = true;
+          collapsedCategories.delete(target.category);
+        } else if (!listed) {
+          target.visible = false;
+        }
+      }
+
+      syncWmsRendering(false);
+      if (wasHidden === listed) {
+        renderLayersList();
+        notifyListeners(false);
+      }
+    },
+    setLayerVisible: (id, visible) => {
+      if (hiddenLayerIds.has(id)) return;
+      const target = managedLayers.find((item) => item.id === id);
+      const boolVal = Boolean(visible);
+      if (target && target.visible !== boolVal) {
+        target.visible = boolVal;
+        syncWmsRendering(false);
         renderLayersList();
         notifyListeners(false);
       }
@@ -587,14 +742,15 @@ export function setupLayers(map) {
     refreshLayer: (id) => {
       const target = managedLayers.find((item) => item.id === id);
       if (!target) return;
-      if (!target.olLayer.getVisible()) {
-        target.olLayer.setVisible(true);
+      let visibilityChanged = false;
+      if (!hiddenLayerIds.has(id) && !target.visible) {
+        target.visible = true;
+        visibilityChanged = true;
+      }
+      syncWmsRendering(true);
+      if (visibilityChanged) {
         renderLayersList();
         notifyListeners(false);
-      }
-      const src = target.olLayer.getSource();
-      if (src && typeof src.updateParams === 'function') {
-        src.updateParams({_t: Date.now()});
       }
     },
     reload: () => loadGeoServerLayers(true),

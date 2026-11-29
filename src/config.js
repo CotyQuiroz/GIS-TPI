@@ -21,6 +21,6 @@ export const GEOSERVER_CONFIG = {
   featureNS: 'http://TPI',
   // Capa vectorial editable creada en PostGIS para alta de nuevos elementos
   editableLayer: 'puntos_interes',
-  // Capas que se activan automáticamente al iniciar
-  defaultVisibleLayers: ['provincias', 'puntos_interes'],
+  // Capas que se activan automáticamente al iniciar (puntos_interes se activa solo si tiene elementos)
+  defaultVisibleLayers: ['provincias'],
 };

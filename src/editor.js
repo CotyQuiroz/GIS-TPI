@@ -6,6 +6,7 @@ import {fromLonLat, toLonLat} from 'ol/proj';
 import {Style, Fill, Stroke, Circle as CircleStyle} from 'ol/style';
 
 import {GEOSERVER_CONFIG} from './config.js';
+import {animatePanel} from './panelMotion.js';
 
 const CATEGORY_COLORS = {
   Turismo: '#f59e0b',
@@ -397,6 +398,11 @@ export function setupFeatureEditor(map, layerManager, navController) {
       const data = await res.json();
       savedFeatures = Array.isArray(data.features) ? data.features : [];
       savedCountEl.textContent = String(savedFeatures.length);
+      // Mostrar "Puntos de interés" en el dashboard solo si tiene al menos 1 elemento
+      layerManager.setLayerListed(
+        GEOSERVER_CONFIG.editableLayer,
+        savedFeatures.length > 0
+      );
       if (editorTab === 'list') {
         renderSavedList();
       }
@@ -570,7 +576,7 @@ export function setupFeatureEditor(map, layerManager, navController) {
   // --- Sincronización con el controlador de modos ---
   navController.onModeChange((mode) => {
     const isAdd = mode === 'add-feature';
-    editorPanel.hidden = !isAdd;
+    animatePanel(editorPanel, isAdd, {durationMs: 520});
 
     if (btnDockAdd) {
       btnDockAdd.classList.toggle('is-active', isAdd);
@@ -578,7 +584,9 @@ export function setupFeatureEditor(map, layerManager, navController) {
     }
 
     if (isAdd) {
-      layerManager.setLayerVisible(GEOSERVER_CONFIG.editableLayer, true);
+      if (savedFeatures.length > 0) {
+        layerManager.setLayerVisible(GEOSERVER_CONFIG.editableLayer, true);
+      }
       loadSavedFeatures();
       updateSubmitState();
     } else {
@@ -715,6 +723,7 @@ export function setupFeatureEditor(map, layerManager, navController) {
           lat,
         });
         await sendWfsTransaction(xmlBody, 'totalInserted');
+        layerManager.setLayerListed(GEOSERVER_CONFIG.editableLayer, true);
         layerManager.refreshLayer(GEOSERVER_CONFIG.editableLayer);
         navController.showToast(`«${nombre}» guardado en PostGIS`);
         resetFormToCreate();

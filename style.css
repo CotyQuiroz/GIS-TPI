@@ -77,6 +77,37 @@ body,
   cursor: help;
 }
 
+/* Barra sutil de carga en el borde superior del mapa */
+.map-loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--accent) 45%,
+    #0284c7 55%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  transition: opacity 0.2s ease;
+}
+
+.map-loading-bar.is-active {
+  opacity: 1;
+  animation: mapLoadingSlide 1.1s linear infinite;
+}
+
+@keyframes mapLoadingSlide {
+  0% { background-position: 150% 0; }
+  100% { background-position: -50% 0; }
+}
+
 /* Ajuste suave del mapa base "Plano" para igualar el tono celeste/crema de OSM sin rutas ni vegetación */
 .basemap-plain-layer {
   filter: saturate(0.65) hue-rotate(-6deg) contrast(0.95) brightness(1.01);
@@ -1090,6 +1121,43 @@ body,
   flex-direction: column;
   gap: 7px;
   pointer-events: auto;
+  transform-origin: bottom center;
+  will-change: transform, opacity;
+}
+
+.map-popup.is-showing {
+  animation: popupSpringIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.map-popup.is-hiding {
+  pointer-events: none;
+  animation: popupSpringOut 0.22s cubic-bezier(0.32, 0, 0.67, 0) forwards;
+}
+
+@keyframes popupSpringIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.9);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes popupSpringOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
 }
 
 .map-popup[hidden] {
@@ -1911,13 +1979,13 @@ body,
 /* --- Toast de notificaciones --- */
 .toast {
   position: absolute;
-  top: 76px;
+  bottom: 62px;
   left: 50%;
-  transform: translate(-50%, -12px);
-  z-index: 30;
+  transform: translate(-50%, 10px);
+  z-index: 32;
   padding: 9px 16px;
   border-radius: 999px;
-  background: rgba(24, 24, 27, 0.78);
+  background: rgba(24, 24, 27, 0.8);
   backdrop-filter: blur(18px) saturate(160%);
   -webkit-backdrop-filter: blur(18px) saturate(160%);
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -1936,10 +2004,359 @@ body,
   transform: translate(-50%, 0);
 }
 
+/* --- Asistente IA espacial flotante (iPhone Clear Glass) --- */
+.ai-assistant {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 440px;
+  max-width: calc(100vw - 290px);
+  z-index: 27;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.ai-bar,
+.ai-drawer {
+  pointer-events: auto;
+}
+
+.ai-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 7px 6px 13px;
+  border-radius: 999px;
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.ai-bar:focus-within {
+  border-color: rgba(255, 255, 255, 0.88);
+  box-shadow:
+    0 14px 36px rgba(15, 23, 42, 0.18),
+    0 0 0 3px rgba(255, 255, 255, 0.35),
+    inset 0 1px 1px rgba(255, 255, 255, 0.9);
+}
+
+.ai-sparkle {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ai-sparkle svg {
+  width: 17px;
+  height: 17px;
+}
+
+.ai-assistant.is-loading .ai-sparkle {
+  animation: pulse 0.9s ease-in-out infinite;
+}
+
+#ai-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 500;
+  outline: none;
+}
+
+#ai-input::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.82;
+}
+
+.ai-icon-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.2s ease;
+}
+
+.ai-icon-btn[hidden] {
+  display: none;
+}
+
+.ai-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ai-icon-btn.is-open svg {
+  transform: rotate(180deg);
+}
+
+.ai-icon-btn:hover {
+  background: var(--glass-hover);
+  color: var(--accent-hover);
+}
+
+.ai-submit-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: var(--accent);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(24, 24, 27, 0.22);
+  transition: background-color 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
+}
+
+.ai-submit-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.ai-submit-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.ai-submit-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.ai-drawer {
+  border-radius: 18px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+
+.ai-drawer.is-showing {
+  animation: aiDrawerIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ai-drawer.is-hiding {
+  pointer-events: none;
+  animation: aiDrawerOut 0.22s ease forwards;
+}
+
+@keyframes aiDrawerIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes aiDrawerOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+}
+
+.ai-drawer[hidden] {
+  display: none;
+}
+
+.ai-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-suggestion-chip {
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.48);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.71rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, transform 0.12s ease;
+}
+
+.ai-suggestion-chip:hover {
+  background: rgba(255, 255, 255, 0.84);
+}
+
+.ai-suggestion-chip:active {
+  transform: scale(0.97);
+}
+
+.ai-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 210px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.ai-messages:empty {
+  display: none;
+}
+
+.ai-messages::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ai-messages::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.ai-messages::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 6px 0;
+}
+
+.ai-messages::-webkit-scrollbar-thumb {
+  background: rgba(39, 39, 42, 0.24);
+  border-radius: 999px;
+}
+
+.ai-msg {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 11px;
+  border-radius: 13px;
+  font-size: 0.77rem;
+  line-height: 1.38;
+}
+
+.ai-msg-user {
+  align-self: flex-end;
+  max-width: 86%;
+  background: var(--accent);
+  color: #ffffff;
+  border-bottom-right-radius: 5px;
+}
+
+.ai-msg-model {
+  align-self: stretch;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  color: var(--text-primary);
+  border-bottom-left-radius: 5px;
+}
+
+.ai-msg-model.is-thinking {
+  opacity: 0.72;
+  font-style: italic;
+}
+
+.ai-msg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ai-msg-meta {
+  font-size: 0.69rem;
+  color: var(--text-secondary);
+}
+
+.ai-msg-samples {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 9px;
+  padding: 5px 8px;
+  line-height: 1.35;
+}
+
+.ai-msg-meta code {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  background: rgba(24, 24, 27, 0.07);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+.ai-msg-error {
+  color: #991b1b;
+  font-weight: 500;
+}
+
+.ai-msg-actions {
+  display: flex;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.ai-chip-btn {
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.69rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.ai-chip-btn:hover {
+  background: #ffffff;
+}
+
+.ai-sql-preview {
+  margin: 4px 0 0;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(24, 24, 27, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  line-height: 1.38;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.ai-sql-preview[hidden] {
+  display: none;
+}
+
 /* --- Barra flotante Clear Glass de Medición de distancias y áreas --- */
 .measure-bar {
   position: absolute;
-  top: 16px;
+  top: 68px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 26;
@@ -1950,6 +2367,51 @@ body,
   border-radius: 18px;
   user-select: none;
   max-width: calc(100vw - 140px);
+  transform-origin: right center;
+  will-change: transform, opacity;
+}
+
+.measure-bar.is-showing {
+  animation: measureSlideIn 0.46s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.measure-bar.is-hiding {
+  pointer-events: none;
+  animation: measureSlideOut 0.42s cubic-bezier(0.32, 0, 0.24, 1) forwards;
+}
+
+/* Entra y sale diagonal/lateralmente desde la esquina superior derecha sin cruzar la barra de chat IA */
+@keyframes measureSlideIn {
+  0% {
+    opacity: 0;
+    transform: translate(calc(-50% + 76px), -6px) scale(0.93);
+  }
+  60% {
+    opacity: 1;
+    transform: translate(calc(-50% - 10px), 1px) scale(1.012);
+  }
+  82% {
+    transform: translate(calc(-50% + 4px), 0) scale(0.998);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes measureSlideOut {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  26% {
+    opacity: 1;
+    transform: translate(calc(-50% - 10px), 0) scale(1.008);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + 76px), -6px) scale(0.93);
+  }
 }
 
 .measure-bar[hidden] {
@@ -2185,16 +2647,60 @@ body,
 /* --- Panel flotante Clear Glass para ingreso de elementos (WFS-T) --- */
 .editor-panel {
   position: absolute;
-  top: 16px;
-  right: 74px;
+  top: 68px;
+  right: 64px;
   width: 316px;
-  max-width: calc(100vw - 92px);
+  max-width: calc(100vw - 84px);
   z-index: 25;
   border-radius: var(--radius-lg);
   padding: 14px 15px 15px;
   display: flex;
   flex-direction: column;
   gap: 11px;
+  will-change: transform, opacity;
+}
+
+.editor-panel.is-showing {
+  animation: editorSlideInRight 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.editor-panel.is-hiding {
+  pointer-events: none;
+  animation: editorSlideOutRight 0.48s cubic-bezier(0.32, 0, 0.24, 1) forwards;
+}
+
+/* Misma física elástica con rebote que el panel izquierdo y el mapa de referencia */
+@keyframes editorSlideInRight {
+  0% {
+    opacity: 0;
+    transform: translateX(calc(100% + 80px));
+  }
+  58% {
+    opacity: 1;
+    transform: translateX(-14px);
+  }
+  78% {
+    transform: translateX(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes editorSlideOutRight {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  26% {
+    opacity: 1;
+    transform: translateX(-14px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(calc(100% + 80px));
+  }
 }
 
 .editor-panel[hidden] {
@@ -2759,7 +3265,7 @@ body,
   position: absolute;
   top: 14px;
   right: 16px;
-  z-index: 20;
+  z-index: 28;
   display: flex;
   flex-direction: column;
   gap: 7px;

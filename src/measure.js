@@ -6,6 +6,7 @@ import {LineString, Polygon, MultiPoint} from 'ol/geom';
 import {getLength, getArea} from 'ol/sphere';
 import {unByKey} from 'ol/Observable';
 import {Style, Stroke, Fill, Circle as CircleStyle} from 'ol/style';
+import {animatePanel} from './panelMotion.js';
 
 /**
  * Formatea una longitud geodésica en metros según la unidad elegida ('auto' | 'km' | 'm').
@@ -235,8 +236,9 @@ export function setupMeasure(map, navController) {
     const hasCompleted = completedMeasurements.length > 0;
     const isDrawing = Boolean(activeSketch);
     const isArea = measureKind === 'area';
+    const shouldShowBar = isMeasureMode || hasCompleted;
 
-    measureBar.hidden = !isMeasureMode && !hasCompleted;
+    animatePanel(measureBar, shouldShowBar, {durationMs: 460});
     measureModeTitleEl.textContent = isArea ? 'Área' : 'Distancia';
     unitsDistanceWrap.hidden = isArea;
     unitsAreaWrap.hidden = !isArea;

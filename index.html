@@ -1,771 +1,731 @@
 <!DOCTYPE html>
 <html lang="es">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/x-icon" href="https://openlayers.org/favicon.ico" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>GIS TPI · Grupo 8</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-      rel="stylesheet"
-    />
-  </head>
-  <body>
-    <div id="app">
-      <!-- Mapa principal -->
-      <div id="map" aria-label="Mapa interactivo"></div>
 
-      <!-- Encabezado flotante -->
-      <header class="top-left-bar">
-        <div class="map-brand glass-panel">
-          <div class="brand-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
-              <line x1="9" y1="3" x2="9" y2="18" />
-              <line x1="15" y1="6" x2="15" y2="21" />
-            </svg>
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/x-icon" href="https://openlayers.org/favicon.ico" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GIS TPI · Grupo 8</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet" />
+</head>
+
+<body>
+  <div id="app">
+    <!-- Mapa principal -->
+    <div id="map" aria-label="Mapa interactivo"></div>
+
+    <!-- Barra sutil de progreso mientras GeoServer renderiza capas pesadas -->
+    <div id="map-loading-bar" class="map-loading-bar" aria-hidden="true"></div>
+
+    <!-- Encabezado flotante -->
+    <header class="top-left-bar">
+      <div class="map-brand glass-panel">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+            <line x1="9" y1="3" x2="9" y2="18" />
+            <line x1="15" y1="6" x2="15" y2="21" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">GIS TPI</span>
+          <span class="brand-subtitle">Grupo 8</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Panel lateral flotante de Capas + lengüeta desplegable -->
+    <div id="layers-shell" class="layers-shell">
+      <aside id="layers-panel" class="layers-panel glass-panel" aria-label="Administrador de capas">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Capas del mapa</h2>
+            <span class="panel-subtitle">PostGIS · GeoServer (TPI)</span>
           </div>
-          <div class="brand-text">
-            <span class="brand-title">GIS TPI</span>
-            <span class="brand-subtitle">Grupo 8</span>
+          <div class="panel-header-actions">
+            <span id="layers-active-badge" class="header-active-badge" hidden>0</span>
+            <button id="btn-refresh-layers" type="button" class="icon-btn" title="Recargar capas desde GeoServer"
+              aria-label="Recargar capas">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+            </button>
           </div>
         </div>
-      </header>
 
-      <!-- Panel lateral flotante de Capas + lengüeta desplegable -->
-      <div id="layers-shell" class="layers-shell">
-        <aside id="layers-panel" class="layers-panel glass-panel" aria-label="Administrador de capas">
-          <div class="panel-header">
-            <div class="panel-title-group">
-              <h2 class="panel-title">Capas del mapa</h2>
-              <span class="panel-subtitle">PostGIS · GeoServer (TPI)</span>
+        <!-- Pestañas: Capas | Leyenda | Consulta -->
+        <div class="panel-tabs" role="tablist" aria-label="Secciones del panel">
+          <button id="tab-btn-layers" type="button" role="tab" class="panel-tab is-active" aria-selected="true"
+            aria-controls="tab-pane-layers">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round">
+              <polygon points="12 2 2 7 12 12 22 7 12 2" />
+              <polyline points="2 12 12 17 22 12" />
+              <polyline points="2 17 12 22 22 17" />
+            </svg>
+            <span>Capas</span>
+          </button>
+          <button id="tab-btn-legend" type="button" role="tab" class="panel-tab" aria-selected="false"
+            aria-controls="tab-pane-legend">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round">
+              <rect x="3" y="4" width="6" height="6" rx="1.5" />
+              <line x1="13" y1="7" x2="21" y2="7" />
+              <circle cx="6" cy="17" r="3" />
+              <line x1="13" y1="17" x2="21" y2="17" />
+            </svg>
+            <span>Leyenda</span>
+            <span id="legend-active-badge" class="tab-badge" hidden>0</span>
+          </button>
+          <button id="tab-btn-query" type="button" role="tab" class="panel-tab" aria-selected="false"
+            aria-controls="tab-pane-query">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <span>Consulta</span>
+            <span id="query-results-badge" class="tab-badge" hidden>0</span>
+          </button>
+        </div>
+
+        <!-- Pestaña 1: Capas -->
+        <div id="tab-pane-layers" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-layers">
+          <!-- Selector de mapa base -->
+          <div class="basemap-section">
+            <span class="section-label">Mapa base</span>
+            <div class="segmented-control" role="group" aria-label="Selector de mapa base">
+              <button type="button" class="seg-btn is-active" data-basemap="osm" aria-pressed="true">OSM</button>
+              <button type="button" class="seg-btn" data-basemap="satellite" aria-pressed="false">Satélite</button>
+              <button type="button" class="seg-btn" data-basemap="plain" aria-pressed="false">Plano</button>
             </div>
-            <div class="panel-header-actions">
-              <span id="layers-active-badge" class="header-active-badge" hidden>0</span>
-              <button
-                id="btn-refresh-layers"
-                type="button"
-                class="icon-btn"
-                title="Recargar capas desde GeoServer"
-                aria-label="Recargar capas"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="23 4 23 10 17 10" />
-                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-                </svg>
+          </div>
+
+          <!-- Buscador y filtros -->
+          <div class="layers-toolbar">
+            <div class="search-box">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input id="layer-search" type="text" placeholder="Buscar capa..." autocomplete="off"
+                aria-label="Buscar capa" />
+              <button id="btn-clear-search" type="button" class="search-clear" aria-label="Limpiar búsqueda"
+                hidden>×</button>
+            </div>
+
+            <div class="filter-bar">
+              <div class="filter-pills">
+                <button id="btn-filter-all" type="button" class="filter-pill is-active">Todas</button>
+                <button id="btn-filter-active" type="button" class="filter-pill">
+                  Activas <span id="active-filter-count" class="pill-count">0</span>
+                </button>
+              </div>
+              <button id="btn-clear-layers" type="button" class="text-action-btn" disabled>
+                Desactivar todas
               </button>
             </div>
           </div>
 
-          <!-- Pestañas: Capas | Leyenda | Consulta -->
-          <div class="panel-tabs" role="tablist" aria-label="Secciones del panel">
-            <button
-              id="tab-btn-layers"
-              type="button"
-              role="tab"
-              class="panel-tab is-active"
-              aria-selected="true"
-              aria-controls="tab-pane-layers"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                <polyline points="2 12 12 17 22 12" />
-                <polyline points="2 17 12 22 22 17" />
-              </svg>
-              <span>Capas</span>
-            </button>
-            <button
-              id="tab-btn-legend"
-              type="button"
-              role="tab"
-              class="panel-tab"
-              aria-selected="false"
-              aria-controls="tab-pane-legend"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="4" width="6" height="6" rx="1.5" />
-                <line x1="13" y1="7" x2="21" y2="7" />
-                <circle cx="6" cy="17" r="3" />
-                <line x1="13" y1="17" x2="21" y2="17" />
-              </svg>
-              <span>Leyenda</span>
-              <span id="legend-active-badge" class="tab-badge" hidden>0</span>
-            </button>
-            <button
-              id="tab-btn-query"
-              type="button"
-              role="tab"
-              class="panel-tab"
-              aria-selected="false"
-              aria-controls="tab-pane-query"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="11" cy="11" r="7" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <span>Consulta</span>
-              <span id="query-results-badge" class="tab-badge" hidden>0</span>
-            </button>
+          <!-- Estado de carga / error -->
+          <div id="layers-status" class="layers-status" hidden></div>
+
+          <!-- Lista de capas por categoría -->
+          <div id="layers-list" class="layers-list"></div>
+        </div>
+
+        <!-- Pestaña 2: Leyenda y Escala de visualización -->
+        <!-- Pestaña 2: Leyenda -->
+        <div id="tab-pane-legend" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-legend" hidden>
+          <div class="legend-scale-card">
+            <div class="legend-scale-top">
+              <span class="section-label">Escala de visualización</span>
+              <span id="legend-scale-readout" class="scale-readout">1:—</span>
+            </div>
+            <div class="legend-scale-picker">
+              <label for="legend-scale-select" class="scale-picker-label">Ir a escala</label>
+              <select id="legend-scale-select" class="scale-select" aria-label="Seleccionar escala de visualización">
+                <option value="">Elegir escala…</option>
+              </select>
+            </div>
           </div>
 
-          <!-- Pestaña 1: Capas -->
-          <div id="tab-pane-layers" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-layers">
-            <!-- Selector de mapa base -->
-            <div class="basemap-section">
-              <span class="section-label">Mapa base</span>
-              <div class="segmented-control" role="group" aria-label="Selector de mapa base">
-                <button type="button" class="seg-btn is-active" data-basemap="osm" aria-pressed="true">OSM</button>
-                <button type="button" class="seg-btn" data-basemap="satellite" aria-pressed="false">Satélite</button>
-                <button type="button" class="seg-btn" data-basemap="plain" aria-pressed="false">Plano</button>
-              </div>
+          <div id="legend-list" class="legend-list"></div>
+        </div>
+
+        <!-- Pestaña 3: Consulta gráfica (Punto/Rectángulo) y Alfanumérica (Atributos) -->
+        <div id="tab-pane-query" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-query" hidden>
+          <div class="query-controls-card">
+            <!-- Selector de tipo de consulta -->
+            <div class="segmented-control query-kind-switch" role="group" aria-label="Tipo de consulta">
+              <button id="btn-query-kind-graphic" type="button" class="seg-btn is-active"
+                aria-pressed="true">Gráfica</button>
+              <button id="btn-query-kind-alpha" type="button" class="seg-btn" aria-pressed="false">Alfanumérica</button>
             </div>
 
-            <!-- Buscador y filtros -->
-            <div class="layers-toolbar">
-              <div class="search-box">
-                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="11" cy="11" r="8" />
-                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            <!-- Controles de consulta gráfica -->
+            <div id="query-graphic-controls" class="query-mode-row">
+              <button id="btn-panel-query-point" type="button" class="query-mode-btn" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                  stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="3" />
+                  <line x1="12" y1="2" x2="12" y2="6" />
+                  <line x1="12" y1="18" x2="12" y2="22" />
+                  <line x1="2" y1="12" x2="6" y2="12" />
+                  <line x1="18" y1="12" x2="22" y2="12" />
                 </svg>
-                <input
-                  id="layer-search"
-                  type="text"
-                  placeholder="Buscar capa..."
-                  autocomplete="off"
-                  aria-label="Buscar capa"
-                />
-                <button id="btn-clear-search" type="button" class="search-clear" aria-label="Limpiar búsqueda" hidden>×</button>
-              </div>
+                <span>Por punto</span>
+              </button>
+              <button id="btn-panel-query-box" type="button" class="query-mode-btn" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                  stroke-linejoin="round">
+                  <rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="4 3" />
+                </svg>
+                <span>Por rectángulo</span>
+              </button>
+            </div>
 
-              <div class="filter-bar">
-                <div class="filter-pills">
-                  <button id="btn-filter-all" type="button" class="filter-pill is-active">Todas</button>
-                  <button id="btn-filter-active" type="button" class="filter-pill">
-                    Activas <span id="active-filter-count" class="pill-count">0</span>
-                  </button>
+            <!-- Controles de consulta alfanumérica (búsqueda por atributos) -->
+            <form id="query-alpha-controls" class="query-alpha-form" hidden>
+              <div class="query-search-row">
+                <div class="search-box query-search-box">
+                  <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <input id="query-search-input" type="text" placeholder="Ej. Resistencia, RN 11…" autocomplete="off"
+                    aria-label="Buscar por nombre o atributo" />
+                  <button id="btn-clear-alpha-search" type="button" class="search-clear" aria-label="Limpiar texto"
+                    hidden>×</button>
                 </div>
-                <button id="btn-clear-layers" type="button" class="text-action-btn" disabled>
-                  Desactivar todas
+                <button id="btn-run-alpha-search" type="submit" class="query-search-submit"
+                  title="Buscar en GeoServer WFS">
+                  Buscar
                 </button>
               </div>
-            </div>
 
-            <!-- Estado de carga / error -->
-            <div id="layers-status" class="layers-status" hidden></div>
-
-            <!-- Lista de capas por categoría -->
-            <div id="layers-list" class="layers-list"></div>
-          </div>
-
-          <!-- Pestaña 2: Leyenda y Escala de visualización -->
-          <div id="tab-pane-legend" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-legend" hidden>
-            <div class="legend-scale-card">
-              <div class="legend-scale-top">
-                <span class="section-label">Escala de visualización</span>
-                <span id="legend-scale-readout" class="scale-readout">1:—</span>
-              </div>
-              <div class="legend-scale-picker">
-                <label for="legend-scale-select" class="scale-picker-label">Ir a escala</label>
-                <select id="legend-scale-select" class="scale-select" aria-label="Seleccionar escala de visualización">
-                  <option value="">Elegir escala…</option>
+              <div id="query-field-row" class="query-layer-row" hidden>
+                <label for="query-field-select" class="scale-picker-label">Campo</label>
+                <select id="query-field-select" class="scale-select query-select"
+                  aria-label="Seleccionar campo de búsqueda">
+                  <option value="__all__">Todos los campos</option>
                 </select>
               </div>
+            </form>
+
+            <div class="query-layer-row">
+              <label for="query-layer-select" class="scale-picker-label">Capa</label>
+              <select id="query-layer-select" class="scale-select query-select"
+                aria-label="Seleccionar capa a consultar"></select>
             </div>
 
-            <div id="legend-list" class="legend-list"></div>
-          </div>
-
-          <!-- Pestaña 3: Consulta gráfica (Punto/Rectángulo) y Alfanumérica (Atributos) -->
-          <div id="tab-pane-query" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-query" hidden>
-            <div class="query-controls-card">
-              <!-- Selector de tipo de consulta -->
-              <div class="segmented-control query-kind-switch" role="group" aria-label="Tipo de consulta">
-                <button id="btn-query-kind-graphic" type="button" class="seg-btn is-active" aria-pressed="true">Gráfica</button>
-                <button id="btn-query-kind-alpha" type="button" class="seg-btn" aria-pressed="false">Alfanumérica</button>
-              </div>
-
-              <!-- Controles de consulta gráfica -->
-              <div id="query-graphic-controls" class="query-mode-row">
-                <button
-                  id="btn-panel-query-point"
-                  type="button"
-                  class="query-mode-btn"
-                  aria-pressed="false"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="3" />
-                    <line x1="12" y1="2" x2="12" y2="6" />
-                    <line x1="12" y1="18" x2="12" y2="22" />
-                    <line x1="2" y1="12" x2="6" y2="12" />
-                    <line x1="18" y1="12" x2="22" y2="12" />
-                  </svg>
-                  <span>Por punto</span>
+            <div class="query-meta-bar">
+              <span id="query-summary" class="query-summary" hidden></span>
+              <div class="query-meta-actions">
+                <button id="btn-export-csv" type="button" class="text-action-btn" disabled
+                  title="Exportar resultados a CSV">
+                  CSV
                 </button>
-                <button
-                  id="btn-panel-query-box"
-                  type="button"
-                  class="query-mode-btn"
-                  aria-pressed="false"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="4 3" />
-                  </svg>
-                  <span>Por rectángulo</span>
+                <button id="btn-clear-query" type="button" class="text-action-btn" disabled>
+                  Limpiar
                 </button>
-              </div>
-
-              <!-- Controles de consulta alfanumérica (búsqueda por atributos) -->
-              <form id="query-alpha-controls" class="query-alpha-form" hidden>
-                <div class="query-search-row">
-                  <div class="search-box query-search-box">
-                    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <circle cx="11" cy="11" r="8" />
-                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                    </svg>
-                    <input
-                      id="query-search-input"
-                      type="text"
-                      placeholder="Ej. Resistencia, RN 11…"
-                      autocomplete="off"
-                      aria-label="Buscar por nombre o atributo"
-                    />
-                    <button id="btn-clear-alpha-search" type="button" class="search-clear" aria-label="Limpiar texto" hidden>×</button>
-                  </div>
-                  <button id="btn-run-alpha-search" type="submit" class="query-search-submit" title="Buscar en GeoServer WFS">
-                    Buscar
-                  </button>
-                </div>
-
-                <div id="query-field-row" class="query-layer-row" hidden>
-                  <label for="query-field-select" class="scale-picker-label">Campo</label>
-                  <select id="query-field-select" class="scale-select query-select" aria-label="Seleccionar campo de búsqueda">
-                    <option value="__all__">Todos los campos</option>
-                  </select>
-                </div>
-              </form>
-
-              <div class="query-layer-row">
-                <label for="query-layer-select" class="scale-picker-label">Capa</label>
-                <select id="query-layer-select" class="scale-select query-select" aria-label="Seleccionar capa a consultar"></select>
-              </div>
-
-              <div class="query-meta-bar">
-                <span id="query-summary" class="query-summary" hidden></span>
-                <div class="query-meta-actions">
-                  <button id="btn-export-csv" type="button" class="text-action-btn" disabled title="Exportar resultados a CSV">
-                    CSV
-                  </button>
-                  <button id="btn-clear-query" type="button" class="text-action-btn" disabled>
-                    Limpiar
-                  </button>
-                </div>
               </div>
             </div>
-
-            <div id="query-results" class="query-results"></div>
           </div>
-        </aside>
 
+          <div id="query-results" class="query-results"></div>
+        </div>
+      </aside>
+
+      <button id="btn-layers-tongue" type="button" class="panel-tongue drawer-tongue glass-panel" aria-expanded="true"
+        aria-controls="layers-panel" aria-label="Ocultar panel de capas" title="Ocultar panel de capas">
+        <svg class="tongue-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Notificación flotante -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- Asistente IA espacial flotante (iPhone Clear Glass) -->
+    <section id="ai-assistant" class="ai-assistant" aria-label="Asistente IA geográfico">
+      <form id="ai-form" class="ai-bar glass-panel" autocomplete="off">
+        <span class="ai-sparkle" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2.5c.4 3.7 1.9 5.2 5.6 5.6-3.7.4-5.2 1.9-5.6 5.6-.4-3.7-1.9-5.2-5.6-5.6 3.7-.4 5.2-1.9 5.6-5.6ZM18.5 14c.25 2.1 1.15 3 3.25 3.25-2.1.25-3 1.15-3.25 3.25-.25-2.1-1.15-3-3.25-3.25 2.1-.25 3-1.15 3.25-3.25Z" />
+          </svg>
+        </span>
+        <input
+          id="ai-input"
+          type="text"
+          placeholder="Preguntale al mapa… Ej: Mostrame la Ruta Nacional 11"
+          aria-label="Consulta en lenguaje natural con IA"
+        />
         <button
-          id="btn-layers-tongue"
+          id="ai-toggle-drawer-btn"
           type="button"
-          class="panel-tongue drawer-tongue glass-panel"
-          aria-expanded="true"
-          aria-controls="layers-panel"
-          aria-label="Ocultar panel de capas"
-          title="Ocultar panel de capas"
+          class="ai-icon-btn"
+          title="Mostrar / ocultar conversación"
+          aria-label="Mostrar u ocultar conversación"
+          aria-expanded="false"
+          hidden
         >
-          <svg class="tongue-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+        <button
+          id="ai-clear-btn"
+          type="button"
+          class="ai-icon-btn"
+          title="Limpiar resaltado y chat"
+          aria-label="Limpiar resaltado y conversación"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+        <button id="ai-submit-btn" type="submit" class="ai-submit-btn">
+          Consultar
+        </button>
+      </form>
+
+      <!-- Bandeja desplegable Clear Glass con sugerencias e historial de respuestas -->
+      <div id="ai-drawer" class="ai-drawer glass-panel" hidden>
+        <div class="ai-suggestions" aria-label="Ejemplos rápidos">
+          <button type="button" class="ai-suggestion-chip" data-ai-prompt="Mostrame las localidades en un radio de 10km de la Ruta Nacional 11 en Chaco">Localidades a 10km de RN 11 (Chaco)</button>
+          <button type="button" class="ai-suggestion-chip" data-ai-prompt="Escuelas dentro de la provincia de Córdoba">Escuelas en Córdoba</button>
+          <button type="button" class="ai-suggestion-chip" data-ai-prompt="Ríos navegables de Argentina">Ríos navegables</button>
+        </div>
+        <div id="ai-messages" class="ai-messages"></div>
+      </div>
+    </section>
+
+    <!-- Barra flotante Clear Glass para Medición de distancias y áreas -->
+    <div id="measure-bar" class="measure-bar glass-panel" role="region" aria-label="Medición de distancias y áreas"
+      hidden>
+      <!-- Selector de tipo de medición a la izquierda (Distancia | Área) -->
+      <div class="segmented-control measure-kind-switch" role="group" aria-label="Tipo de medición">
+        <button type="button" class="seg-btn is-active" data-measure-kind="distance" aria-pressed="true"
+          title="Medir distancia (línea)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path
+              d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" />
+            <path d="m14.5 12.5 2-2" />
+            <path d="m11.5 9.5 2-2" />
+            <path d="m8.5 6.5 2-2" />
+          </svg>
+          <span>Distancia</span>
+        </button>
+        <button type="button" class="seg-btn" data-measure-kind="area" aria-pressed="false"
+          title="Medir área (polígono)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <polygon points="5 6 19 4 21 17 9 20 3 13 5 6" />
+          </svg>
+          <span>Área</span>
+        </button>
+      </div>
+
+      <div class="measure-bar-readout">
+        <div class="measure-bar-values">
+          <span class="measure-bar-label">
+            <span id="measure-mode-title">Distancia</span>
+            <span id="measure-count-badge" class="measure-count-badge" hidden>1</span>
+          </span>
+          <div class="measure-bar-numbers">
+            <strong id="measure-total-value" class="measure-total">0 m</strong>
+            <span id="measure-segment-wrap" class="measure-segment" hidden>
+              · <span id="measure-segment-prefix">Tramo</span> <span id="measure-segment-value">0 m</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Unidades para Distancia -->
+      <div id="measure-units-distance" class="segmented-control measure-units" role="group"
+        aria-label="Unidad de distancia">
+        <button type="button" class="seg-btn is-active" data-measure-unit="auto" aria-pressed="true">Auto</button>
+        <button type="button" class="seg-btn" data-measure-unit="km" aria-pressed="false">km</button>
+        <button type="button" class="seg-btn" data-measure-unit="m" aria-pressed="false">m</button>
+      </div>
+
+      <!-- Unidades para Área -->
+      <div id="measure-units-area" class="segmented-control measure-units" role="group" aria-label="Unidad de área"
+        hidden>
+        <button type="button" class="seg-btn is-active" data-area-unit="auto" aria-pressed="true">Auto</button>
+        <button type="button" class="seg-btn" data-area-unit="km2" aria-pressed="false">km²</button>
+        <button type="button" class="seg-btn" data-area-unit="ha" aria-pressed="false">ha</button>
+        <button type="button" class="seg-btn" data-area-unit="m2" aria-pressed="false">m²</button>
+      </div>
+
+      <div class="measure-bar-actions">
+        <button id="btn-measure-undo" type="button" class="measure-icon-btn" title="Deshacer último punto (Backspace)"
+          aria-label="Deshacer último punto" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M9 14 4 9l5-5" />
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" />
+          </svg>
+        </button>
+        <button id="btn-measure-clear" type="button" class="measure-icon-btn" title="Limpiar mediciones"
+          aria-label="Limpiar mediciones" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6" />
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+          </svg>
+        </button>
+        <button id="btn-measure-exit" type="button" class="measure-icon-btn" title="Cerrar medición (Esc)"
+          aria-label="Salir de medición">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Barra flotante de navegación -->
+    <aside class="nav-dock" aria-label="Controles de navegación del mapa">
+      <!-- Modos de navegación -->
+      <div class="nav-group glass-panel" role="group" aria-label="Modos de navegación">
+        <button id="btn-pan" type="button" class="nav-btn is-active" data-tooltip="Paneo (arrastrar mapa)"
+          aria-label="Paneo" aria-pressed="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
+            <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
+            <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+            <path
+              d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+          </svg>
+        </button>
+
+        <button id="btn-zoom-box" type="button" class="nav-btn" data-tooltip="Zoom por ventana"
+          aria-label="Zoom por ventana" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+            <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+            <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+            <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+            <circle cx="11" cy="11" r="3" />
+            <path d="m16 16-2.5-2.5" />
+          </svg>
+        </button>
+
+        <div class="nav-divider" aria-hidden="true"></div>
+
+        <button id="btn-query-point" type="button" class="nav-btn" data-tooltip="Consulta por punto"
+          aria-label="Consulta gráfica por punto" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <line x1="12" y1="2" x2="12" y2="6" />
+            <line x1="12" y1="18" x2="12" y2="22" />
+            <line x1="2" y1="12" x2="6" y2="12" />
+            <line x1="18" y1="12" x2="22" y2="12" />
+          </svg>
+        </button>
+
+        <button id="btn-query-box" type="button" class="nav-btn" data-tooltip="Consulta por rectángulo"
+          aria-label="Consulta gráfica por rectángulo" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <rect x="3.5" y="3.5" width="17" height="17" rx="2.5" stroke-dasharray="4 3" />
+            <circle cx="11.5" cy="11.5" r="2.6" />
+            <path d="m16 16-2.2-2.2" />
+          </svg>
+        </button>
+
+        <div class="nav-divider" aria-hidden="true"></div>
+
+        <button id="btn-measure-distance" type="button" class="nav-btn" data-tooltip="Medir distancia / área"
+          aria-label="Medición de distancias y áreas" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path
+              d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" />
+            <path d="m14.5 12.5 2-2" />
+            <path d="m11.5 9.5 2-2" />
+            <path d="m8.5 6.5 2-2" />
+            <path d="m17.5 15.5 2-2" />
+          </svg>
+        </button>
+
+        <button id="btn-add-feature" type="button" class="nav-btn" data-tooltip="Gestionar elementos (agregar / editar)"
+          aria-label="Ingresar, editar o eliminar elementos vectoriales" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+            <line x1="12" y1="7" x2="12" y2="13" />
+            <line x1="9" y1="10" x2="15" y2="10" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Zoom y vista inicial -->
+      <div class="nav-group glass-panel" role="group" aria-label="Controles de zoom">
+        <button id="btn-zoom-in" type="button" class="nav-btn" data-tooltip="Acercar (+)" aria-label="Acercar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+
+        <div id="zoom-badge" class="zoom-badge" title="Nivel de zoom actual">4</div>
+
+        <button id="btn-zoom-out" type="button" class="nav-btn" data-tooltip="Alejar (-)" aria-label="Alejar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+
+        <div class="nav-divider" aria-hidden="true"></div>
+
+        <button id="btn-home" type="button" class="nav-btn" data-tooltip="Vista inicial"
+          aria-label="Volver a la vista inicial">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="m3 10 9-7 9 7" />
+            <path d="M9 21V12h6v9" />
+            <path d="M5 10v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V10" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Historial y utilidades -->
+      <div class="nav-group glass-panel" role="group" aria-label="Historial y utilidades">
+        <button id="btn-prev" type="button" class="nav-btn" data-tooltip="Vista anterior" aria-label="Vista anterior"
+          disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
             <polyline points="15 18 9 12 15 6" />
           </svg>
         </button>
-      </div>
 
-      <!-- Notificación flotante -->
-      <div id="toast" class="toast" role="status" aria-live="polite"></div>
-
-      <!-- Barra flotante Clear Glass para Medición de distancias y áreas -->
-      <div id="measure-bar" class="measure-bar glass-panel" role="region" aria-label="Medición de distancias y áreas" hidden>
-        <!-- Selector de tipo de medición a la izquierda (Distancia | Área) -->
-        <div class="segmented-control measure-kind-switch" role="group" aria-label="Tipo de medición">
-          <button type="button" class="seg-btn is-active" data-measure-kind="distance" aria-pressed="true" title="Medir distancia (línea)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" />
-              <path d="m14.5 12.5 2-2" />
-              <path d="m11.5 9.5 2-2" />
-              <path d="m8.5 6.5 2-2" />
-            </svg>
-            <span>Distancia</span>
-          </button>
-          <button type="button" class="seg-btn" data-measure-kind="area" aria-pressed="false" title="Medir área (polígono)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="5 6 19 4 21 17 9 20 3 13 5 6" />
-            </svg>
-            <span>Área</span>
-          </button>
-        </div>
-
-        <div class="measure-bar-readout">
-          <div class="measure-bar-values">
-            <span class="measure-bar-label">
-              <span id="measure-mode-title">Distancia</span>
-              <span id="measure-count-badge" class="measure-count-badge" hidden>1</span>
-            </span>
-            <div class="measure-bar-numbers">
-              <strong id="measure-total-value" class="measure-total">0 m</strong>
-              <span id="measure-segment-wrap" class="measure-segment" hidden>
-                · <span id="measure-segment-prefix">Tramo</span> <span id="measure-segment-value">0 m</span>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Unidades para Distancia -->
-        <div id="measure-units-distance" class="segmented-control measure-units" role="group" aria-label="Unidad de distancia">
-          <button type="button" class="seg-btn is-active" data-measure-unit="auto" aria-pressed="true">Auto</button>
-          <button type="button" class="seg-btn" data-measure-unit="km" aria-pressed="false">km</button>
-          <button type="button" class="seg-btn" data-measure-unit="m" aria-pressed="false">m</button>
-        </div>
-
-        <!-- Unidades para Área -->
-        <div id="measure-units-area" class="segmented-control measure-units" role="group" aria-label="Unidad de área" hidden>
-          <button type="button" class="seg-btn is-active" data-area-unit="auto" aria-pressed="true">Auto</button>
-          <button type="button" class="seg-btn" data-area-unit="km2" aria-pressed="false">km²</button>
-          <button type="button" class="seg-btn" data-area-unit="ha" aria-pressed="false">ha</button>
-          <button type="button" class="seg-btn" data-area-unit="m2" aria-pressed="false">m²</button>
-        </div>
-
-        <div class="measure-bar-actions">
-          <button id="btn-measure-undo" type="button" class="measure-icon-btn" title="Deshacer último punto (Backspace)" aria-label="Deshacer último punto" disabled>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M9 14 4 9l5-5" />
-              <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" />
-            </svg>
-          </button>
-          <button id="btn-measure-clear" type="button" class="measure-icon-btn" title="Limpiar mediciones" aria-label="Limpiar mediciones" disabled>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="3 6 5 6 21 6" />
-              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-            </svg>
-          </button>
-          <button id="btn-measure-exit" type="button" class="measure-icon-btn" title="Cerrar medición (Esc)" aria-label="Salir de medición">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      <!-- Barra flotante de navegación -->
-      <aside class="nav-dock" aria-label="Controles de navegación del mapa">
-        <!-- Modos de navegación -->
-        <div class="nav-group glass-panel" role="group" aria-label="Modos de navegación">
-          <button
-            id="btn-pan"
-            type="button"
-            class="nav-btn is-active"
-            data-tooltip="Paneo (arrastrar mapa)"
-            aria-label="Paneo"
-            aria-pressed="true"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
-              <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
-              <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
-              <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
-            </svg>
-          </button>
-
-          <button
-            id="btn-zoom-box"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Zoom por ventana"
-            aria-label="Zoom por ventana"
-            aria-pressed="false"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 7V5a2 2 0 0 1 2-2h2" />
-              <path d="M17 3h2a2 2 0 0 1 2 2v2" />
-              <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
-              <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
-              <circle cx="11" cy="11" r="3" />
-              <path d="m16 16-2.5-2.5" />
-            </svg>
-          </button>
-
-          <div class="nav-divider" aria-hidden="true"></div>
-
-          <button
-            id="btn-query-point"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Consulta por punto"
-            aria-label="Consulta gráfica por punto"
-            aria-pressed="false"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3" />
-              <line x1="12" y1="2" x2="12" y2="6" />
-              <line x1="12" y1="18" x2="12" y2="22" />
-              <line x1="2" y1="12" x2="6" y2="12" />
-              <line x1="18" y1="12" x2="22" y2="12" />
-            </svg>
-          </button>
-
-          <button
-            id="btn-query-box"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Consulta por rectángulo"
-            aria-label="Consulta gráfica por rectángulo"
-            aria-pressed="false"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3.5" y="3.5" width="17" height="17" rx="2.5" stroke-dasharray="4 3" />
-              <circle cx="11.5" cy="11.5" r="2.6" />
-              <path d="m16 16-2.2-2.2" />
-            </svg>
-          </button>
-
-          <div class="nav-divider" aria-hidden="true"></div>
-
-          <button
-            id="btn-measure-distance"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Medir distancia / área"
-            aria-label="Medición de distancias y áreas"
-            aria-pressed="false"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" />
-              <path d="m14.5 12.5 2-2" />
-              <path d="m11.5 9.5 2-2" />
-              <path d="m8.5 6.5 2-2" />
-              <path d="m17.5 15.5 2-2" />
-            </svg>
-          </button>
-
-          <button
-            id="btn-add-feature"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Gestionar elementos (agregar / editar)"
-            aria-label="Ingresar, editar o eliminar elementos vectoriales"
-            aria-pressed="false"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
-              <line x1="12" y1="7" x2="12" y2="13" />
-              <line x1="9" y1="10" x2="15" y2="10" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- Zoom y vista inicial -->
-        <div class="nav-group glass-panel" role="group" aria-label="Controles de zoom">
-          <button
-            id="btn-zoom-in"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Acercar (+)"
-            aria-label="Acercar"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </button>
-
-          <div id="zoom-badge" class="zoom-badge" title="Nivel de zoom actual">4</div>
-
-          <button
-            id="btn-zoom-out"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Alejar (-)"
-            aria-label="Alejar"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </button>
-
-          <div class="nav-divider" aria-hidden="true"></div>
-
-          <button
-            id="btn-home"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Vista inicial"
-            aria-label="Volver a la vista inicial"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <path d="m3 10 9-7 9 7" />
-              <path d="M9 21V12h6v9" />
-              <path d="M5 10v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V10" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- Historial y utilidades -->
-        <div class="nav-group glass-panel" role="group" aria-label="Historial y utilidades">
-          <button
-            id="btn-prev"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Vista anterior"
-            aria-label="Vista anterior"
-            disabled
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
-          </button>
-
-          <button
-            id="btn-next"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Vista siguiente"
-            aria-label="Vista siguiente"
-            disabled
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="9 18 15 12 9 6" />
-            </svg>
-          </button>
-
-          <div class="nav-divider" aria-hidden="true"></div>
-
-          <button
-            id="btn-locate"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Mi ubicación"
-            aria-label="Centrar en mi ubicación"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="2" y1="12" x2="5" y2="12" />
-              <line x1="19" y1="12" x2="22" y2="12" />
-              <line x1="12" y1="2" x2="12" y2="5" />
-              <line x1="12" y1="19" x2="12" y2="22" />
-              <circle cx="12" cy="12" r="7" />
-              <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
-            </svg>
-          </button>
-
-          <button
-            id="btn-north"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Orientar al norte"
-            aria-label="Restablecer rotación al norte"
-          >
-            <svg id="compass-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="12 3 15.5 12 12 10.2 8.5 12 12 3" fill="currentColor" />
-              <polygon points="12 21 8.5 12 12 13.8 15.5 12 12 21" />
-            </svg>
-          </button>
-
-          <button
-            id="btn-fullscreen"
-            type="button"
-            class="nav-btn"
-            data-tooltip="Pantalla completa"
-            aria-label="Pantalla completa"
-          >
-            <svg class="icon-fullscreen-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="15 3 21 3 21 9" />
-              <polyline points="9 21 3 21 3 15" />
-              <line x1="21" y1="3" x2="14" y2="10" />
-              <line x1="3" y1="21" x2="10" y2="14" />
-            </svg>
-            <svg class="icon-fullscreen-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="4 14 10 14 10 20" />
-              <polyline points="20 10 14 10 14 4" />
-              <line x1="14" y1="10" x2="21" y2="3" />
-              <line x1="3" y1="21" x2="10" y2="14" />
-            </svg>
-          </button>
-        </div>
-      </aside>
-
-      <!-- Mapa de referencia flotante (derecha) con lengüeta elástica -->
-      <div id="minimap-shell" class="minimap-shell" aria-label="Mapa de referencia">
-        <button
-          id="btn-minimap-tongue"
-          type="button"
-          class="panel-tongue minimap-tongue glass-panel"
-          aria-expanded="true"
-          aria-controls="overview-map-target"
-          aria-label="Ocultar mapa de referencia"
-          title="Ocultar mapa de referencia"
-        >
-          <svg class="tongue-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <button id="btn-next" type="button" class="nav-btn" data-tooltip="Vista siguiente" aria-label="Vista siguiente"
+          disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
             <polyline points="9 18 15 12 9 6" />
           </svg>
         </button>
-        <div class="minimap-card glass-panel">
-          <div id="overview-map-target" class="overview-map-target"></div>
-        </div>
+
+        <div class="nav-divider" aria-hidden="true"></div>
+
+        <button id="btn-locate" type="button" class="nav-btn" data-tooltip="Mi ubicación"
+          aria-label="Centrar en mi ubicación">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <line x1="2" y1="12" x2="5" y2="12" />
+            <line x1="19" y1="12" x2="22" y2="12" />
+            <line x1="12" y1="2" x2="12" y2="5" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+            <circle cx="12" cy="12" r="7" />
+            <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+
+        <button id="btn-north" type="button" class="nav-btn" data-tooltip="Orientar al norte"
+          aria-label="Restablecer rotación al norte">
+          <svg id="compass-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 3 15.5 12 12 10.2 8.5 12 12 3" fill="currentColor" />
+            <polygon points="12 21 8.5 12 12 13.8 15.5 12 12 21" />
+          </svg>
+        </button>
+
+        <button id="btn-fullscreen" type="button" class="nav-btn" data-tooltip="Pantalla completa"
+          aria-label="Pantalla completa">
+          <svg class="icon-fullscreen-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9" />
+            <polyline points="9 21 3 21 3 15" />
+            <line x1="21" y1="3" x2="14" y2="10" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+          <svg class="icon-fullscreen-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 14 10 14 10 20" />
+            <polyline points="20 10 14 10 14 4" />
+            <line x1="14" y1="10" x2="21" y2="3" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+        </button>
       </div>
+    </aside>
 
-      <!-- Panel flotante Clear Glass para alta, edición y borrado de elementos (WFS-T -> PostGIS) -->
-      <aside id="editor-panel" class="editor-panel glass-panel" role="dialog" aria-label="Gestionar elementos vectoriales" hidden>
-        <div class="editor-header">
-          <div class="panel-title-group">
-            <h2 id="editor-panel-title" class="panel-title">Nuevo elemento</h2>
-            <span class="panel-subtitle">public.puntos_interes · PostGIS</span>
-          </div>
-          <button id="btn-editor-close" type="button" class="icon-btn" title="Cerrar (Esc)" aria-label="Cerrar editor">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- Selector de vista del editor: Nuevo | Guardados -->
-        <div class="segmented-control editor-mode-switch" role="group" aria-label="Vista del editor">
-          <button id="btn-editor-tab-form" type="button" class="seg-btn is-active" aria-pressed="true">Nuevo</button>
-          <button id="btn-editor-tab-list" type="button" class="seg-btn" aria-pressed="false">
-            Guardados <span id="editor-saved-count" class="pill-count">0</span>
-          </button>
-        </div>
-
-        <!-- Vista 1: Formulario (Crear / Editar) -->
-        <form id="editor-form" class="editor-form" novalidate>
-          <div id="editor-coords-box" class="editor-coords-box">
-            <span class="editor-coords-dot" aria-hidden="true"></span>
-            <span id="editor-coords-text">Hacé clic en el mapa para ubicar el punto</span>
-          </div>
-
-          <div class="editor-field">
-            <label for="editor-nombre">Nombre *</label>
-            <input
-              id="editor-nombre"
-              type="text"
-              maxlength="150"
-              placeholder="Ej. Parque Nacional Iguazú"
-              required
-              autocomplete="off"
-            />
-          </div>
-
-          <div class="editor-field-row">
-            <div class="editor-field">
-              <label for="editor-categoria">Categoría</label>
-              <select id="editor-categoria">
-                <option value="Turismo">Turismo</option>
-                <option value="Salud">Salud</option>
-                <option value="Educación">Educación</option>
-                <option value="Infraestructura">Infraestructura</option>
-                <option value="Ambiente">Ambiente</option>
-                <option value="Transporte">Transporte</option>
-                <option value="Otro">Otro</option>
-              </select>
-            </div>
-
-            <div class="editor-field">
-              <label for="editor-provincia">Provincia</label>
-              <input
-                id="editor-provincia"
-                type="text"
-                maxlength="100"
-                placeholder="Autodetectada"
-                autocomplete="off"
-              />
-            </div>
-          </div>
-
-          <div class="editor-field">
-            <label for="editor-descripcion">Descripción</label>
-            <textarea
-              id="editor-descripcion"
-              rows="2"
-              placeholder="Observaciones o detalles del punto..."
-            ></textarea>
-          </div>
-
-          <div id="editor-feedback" class="editor-feedback" hidden></div>
-
-          <div class="editor-actions">
-            <button id="btn-editor-delete" type="button" class="editor-btn editor-btn-danger" hidden>
-              Eliminar
-            </button>
-            <div class="editor-actions-right">
-              <button id="btn-editor-cancel" type="button" class="editor-btn">Cancelar</button>
-              <button id="btn-editor-save" type="submit" class="editor-btn is-primary" disabled>
-                Guardar
-              </button>
-            </div>
-          </div>
-        </form>
-
-        <!-- Vista 2: Lista de elementos guardados en PostGIS -->
-        <div id="editor-saved-pane" class="editor-saved-pane" hidden>
-          <div id="editor-saved-list" class="editor-saved-list"></div>
-        </div>
-      </aside>
-
-      <!-- Popup flotante Clear Glass para consulta gráfica sobre el mapa -->
-      <div id="map-popup" class="map-popup glass-panel" role="dialog" aria-label="Detalle del elemento consultado" hidden>
-        <div class="popup-header">
-          <div class="popup-layer-pill">
-            <span id="popup-layer-dot" class="category-dot"></span>
-            <span id="popup-layer-name"></span>
-          </div>
-          <button id="btn-popup-close" type="button" class="popup-close-btn" aria-label="Cerrar">×</button>
-        </div>
-        <h3 id="popup-title" class="popup-title"></h3>
-        <dl id="popup-attrs" class="popup-attrs"></dl>
-        <div class="popup-footer">
-          <div id="popup-nav" class="popup-nav" hidden>
-            <button id="btn-popup-prev" type="button" class="popup-nav-btn" aria-label="Resultado anterior">‹</button>
-            <span id="popup-counter" class="popup-counter">1 / 1</span>
-            <button id="btn-popup-next" type="button" class="popup-nav-btn" aria-label="Resultado siguiente">›</button>
-          </div>
-          <div class="popup-actions">
-            <button id="btn-popup-edit" type="button" class="popup-action-btn" hidden>Editar</button>
-            <button id="btn-popup-zoom" type="button" class="popup-action-btn is-primary">Acercar</button>
-          </div>
-        </div>
+    <!-- Mapa de referencia flotante (derecha) con lengüeta elástica -->
+    <div id="minimap-shell" class="minimap-shell" aria-label="Mapa de referencia">
+      <button id="btn-minimap-tongue" type="button" class="panel-tongue minimap-tongue glass-panel" aria-expanded="true"
+        aria-controls="overview-map-target" aria-label="Ocultar mapa de referencia" title="Ocultar mapa de referencia">
+        <svg class="tongue-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
+      </button>
+      <div class="minimap-card glass-panel">
+        <div id="overview-map-target" class="overview-map-target"></div>
       </div>
-
-      <!-- Barra de escala gráfica + Atribución (abajo a la izquierda, encima del HUD) -->
-      <div class="bottom-left-controls">
-        <div id="scale-line-target" class="scale-line-target"></div>
-        <div id="attribution-target" class="attribution-target"></div>
-      </div>
-
-      <!-- Barra de estado inferior (Coordenadas, Escala, Zoom, Modo) -->
-      <footer class="status-hud glass-panel" aria-label="Información de navegación">
-        <div class="hud-item hud-coords-wrap">
-          <span class="hud-label">EPSG:4326</span>
-          <span id="hud-coords" class="hud-mono">Mové el cursor sobre el mapa</span>
-        </div>
-        <span class="hud-sep hud-scale-sep" aria-hidden="true"></span>
-        <div class="hud-item hud-scale-wrap" title="Escala numérica de visualización">
-          <span class="hud-label">Escala</span>
-          <span id="hud-scale" class="hud-num">1:—</span>
-        </div>
-        <span class="hud-sep" aria-hidden="true"></span>
-        <div class="hud-item">
-          <span id="hud-zoom" class="hud-mono">Zoom 1.0</span>
-        </div>
-        <span class="hud-sep hud-mode-sep" aria-hidden="true"></span>
-        <div class="hud-item hud-mode-wrap">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="hud-mode">Paneo</span>
-        </div>
-      </footer>
     </div>
 
-    <script type="module" src="./main.js"></script>
-  </body>
+    <!-- Panel flotante Clear Glass para alta, edición y borrado de elementos (WFS-T -> PostGIS) -->
+    <aside id="editor-panel" class="editor-panel glass-panel" role="dialog" aria-label="Gestionar elementos vectoriales"
+      hidden>
+      <div class="editor-header">
+        <div class="panel-title-group">
+          <h2 id="editor-panel-title" class="panel-title">Nuevo elemento</h2>
+          <span class="panel-subtitle">public.puntos_interes · PostGIS</span>
+        </div>
+        <button id="btn-editor-close" type="button" class="icon-btn" title="Cerrar (Esc)" aria-label="Cerrar editor">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Selector de vista del editor: Nuevo | Guardados -->
+      <div class="segmented-control editor-mode-switch" role="group" aria-label="Vista del editor">
+        <button id="btn-editor-tab-form" type="button" class="seg-btn is-active" aria-pressed="true">Nuevo</button>
+        <button id="btn-editor-tab-list" type="button" class="seg-btn" aria-pressed="false">
+          Guardados <span id="editor-saved-count" class="pill-count">0</span>
+        </button>
+      </div>
+
+      <!-- Vista 1: Formulario (Crear / Editar) -->
+      <form id="editor-form" class="editor-form" novalidate>
+        <div id="editor-coords-box" class="editor-coords-box">
+          <span class="editor-coords-dot" aria-hidden="true"></span>
+          <span id="editor-coords-text">Hacé clic en el mapa para ubicar el punto</span>
+        </div>
+
+        <div class="editor-field">
+          <label for="editor-nombre">Nombre *</label>
+          <input id="editor-nombre" type="text" maxlength="150" placeholder="Ej. Parque Nacional Iguazú" required
+            autocomplete="off" />
+        </div>
+
+        <div class="editor-field-row">
+          <div class="editor-field">
+            <label for="editor-categoria">Categoría</label>
+            <select id="editor-categoria">
+              <option value="Turismo">Turismo</option>
+              <option value="Salud">Salud</option>
+              <option value="Educación">Educación</option>
+              <option value="Infraestructura">Infraestructura</option>
+              <option value="Ambiente">Ambiente</option>
+              <option value="Transporte">Transporte</option>
+              <option value="Otro">Otro</option>
+            </select>
+          </div>
+
+          <div class="editor-field">
+            <label for="editor-provincia">Provincia</label>
+            <input id="editor-provincia" type="text" maxlength="100" placeholder="Autodetectada" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="editor-field">
+          <label for="editor-descripcion">Descripción</label>
+          <textarea id="editor-descripcion" rows="2" placeholder="Observaciones o detalles del punto..."></textarea>
+        </div>
+
+        <div id="editor-feedback" class="editor-feedback" hidden></div>
+
+        <div class="editor-actions">
+          <button id="btn-editor-delete" type="button" class="editor-btn editor-btn-danger" hidden>
+            Eliminar
+          </button>
+          <div class="editor-actions-right">
+            <button id="btn-editor-cancel" type="button" class="editor-btn">Cancelar</button>
+            <button id="btn-editor-save" type="submit" class="editor-btn is-primary" disabled>
+              Guardar
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <!-- Vista 2: Lista de elementos guardados en PostGIS -->
+      <div id="editor-saved-pane" class="editor-saved-pane" hidden>
+        <div id="editor-saved-list" class="editor-saved-list"></div>
+      </div>
+    </aside>
+
+    <!-- Popup flotante Clear Glass para consulta gráfica sobre el mapa -->
+    <div id="map-popup" class="map-popup glass-panel" role="dialog" aria-label="Detalle del elemento consultado" hidden>
+      <div class="popup-header">
+        <div class="popup-layer-pill">
+          <span id="popup-layer-dot" class="category-dot"></span>
+          <span id="popup-layer-name"></span>
+        </div>
+        <button id="btn-popup-close" type="button" class="popup-close-btn" aria-label="Cerrar">×</button>
+      </div>
+      <h3 id="popup-title" class="popup-title"></h3>
+      <dl id="popup-attrs" class="popup-attrs"></dl>
+      <div class="popup-footer">
+        <div id="popup-nav" class="popup-nav" hidden>
+          <button id="btn-popup-prev" type="button" class="popup-nav-btn" aria-label="Resultado anterior">‹</button>
+          <span id="popup-counter" class="popup-counter">1 / 1</span>
+          <button id="btn-popup-next" type="button" class="popup-nav-btn" aria-label="Resultado siguiente">›</button>
+        </div>
+        <div class="popup-actions">
+          <button id="btn-popup-edit" type="button" class="popup-action-btn" hidden>Editar</button>
+          <button id="btn-popup-zoom" type="button" class="popup-action-btn is-primary">Acercar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Barra de escala gráfica + Atribución (abajo a la izquierda, encima del HUD) -->
+    <div class="bottom-left-controls">
+      <div id="scale-line-target" class="scale-line-target"></div>
+      <div id="attribution-target" class="attribution-target"></div>
+    </div>
+
+    <!-- Barra de estado inferior (Coordenadas, Escala, Zoom, Modo) -->
+    <footer class="status-hud glass-panel" aria-label="Información de navegación">
+      <div class="hud-item hud-coords-wrap">
+        <span class="hud-label">EPSG:4326</span>
+        <span id="hud-coords" class="hud-mono">Mové el cursor sobre el mapa</span>
+      </div>
+      <span class="hud-sep hud-scale-sep" aria-hidden="true"></span>
+      <div class="hud-item hud-scale-wrap" title="Escala numérica de visualización">
+        <span class="hud-label">Escala</span>
+        <span id="hud-scale" class="hud-num">1:—</span>
+      </div>
+      <span class="hud-sep" aria-hidden="true"></span>
+      <div class="hud-item">
+        <span id="hud-zoom" class="hud-mono">Zoom 1.0</span>
+      </div>
+      <span class="hud-sep hud-mode-sep" aria-hidden="true"></span>
+      <div class="hud-item hud-mode-wrap">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="hud-mode">Paneo</span>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+
 </html>

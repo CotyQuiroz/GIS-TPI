@@ -297,6 +297,5 @@ export function enhanceSelect(selectEl, options = {}) {
 export function setupCustomSelects() {
   enhanceSelect(document.getElementById('query-layer-select'), {maxHeight: 235});
   enhanceSelect(document.getElementById('query-field-select'), {maxHeight: 200});
-  enhanceSelect(document.getElementById('legend-scale-select'), {maxHeight: 220});
   enhanceSelect(document.getElementById('editor-categoria'), {maxHeight: 220});
 }
