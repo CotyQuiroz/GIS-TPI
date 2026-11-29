@@ -561,6 +561,9 @@ export function setupLayers(map) {
         const isHidden = hiddenLayerIds.has(meta.shortName);
         const isUnlockedEditable =
           meta.shortName === GEOSERVER_CONFIG.editableLayer && !isHidden;
+        if (isUnlockedEditable) {
+          collapsedCategories.delete(meta.category);
+        }
         const initialVisible = isHidden
           ? false
           : prev
