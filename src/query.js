@@ -13,6 +13,7 @@ import {Style, Fill, Stroke, Circle as CircleStyle} from 'ol/style';
 
 import {GEOSERVER_CONFIG} from './config.js';
 import {LAYER_CATEGORIES} from './layerCatalog.js';
+import {animatePanel} from './panelMotion.js';
 
 const MAX_FEATURES_PER_LAYER = 50;
 const POINT_TOLERANCE_PX = 10;
@@ -559,7 +560,32 @@ export function setupQuery(
 
   btnKindGraphic.addEventListener('click', () => setQueryKind('graphic'));
   btnKindAlpha.addEventListener('click', () => setQueryKind('alpha'));
-  queryLayerSelect.addEventListener('change', updateFieldSelectorForLayer);
+
+  queryLayerSelect.addEventListener('change', async () => {
+    await updateFieldSelectorForLayer();
+
+    if (lastExecutedQuery?.type === 'graphic') {
+      executeGraphicalQuery(
+        lastExecutedQuery.kind,
+        lastExecutedQuery.extent3857,
+        lastExecutedQuery.clickCoord3857,
+        true
+      );
+    } else if (
+      (lastExecutedQuery?.type === 'alpha' || queryKind === 'alpha') &&
+      alphaSearchInput.value.trim().length > 0
+    ) {
+      executeAlphanumericQuery();
+    }
+  });
+
+  if (queryFieldSelect) {
+    queryFieldSelect.addEventListener('change', () => {
+      if (queryKind === 'alpha' && alphaSearchInput.value.trim().length > 0) {
+        executeAlphanumericQuery();
+      }
+    });
+  }
 
   // --- Popup flotante Clear Glass sobre el mapa ---
   const popupEl = document.getElementById('map-popup');
@@ -653,14 +679,25 @@ export function setupQuery(
   let currentGroups = [];
   let lastResultZoomOnClick = false;
   let lastQuerySummaryPrefix = '';
+  /** @type {{type: 'graphic', kind: string, extent3857: number[], clickCoord3857: number[] | null} | {type: 'alpha'} | null} */
+  let lastExecutedQuery = null;
+  let suppressAutoRequery = false;
   let popupIndex = 0;
   let lastPopupCoord = null;
   let activeCardEl = null;
 
   // --- Popup helpers ---
   function hidePopup() {
-    popupOverlay.setPosition(undefined);
-    popupEl.hidden = true;
+    if (popupEl.hidden) {
+      popupOverlay.setPosition(undefined);
+      return;
+    }
+    animatePanel(popupEl, false, {
+      durationMs: 220,
+      onHidden: () => {
+        popupOverlay.setPosition(undefined);
+      },
+    });
   }
 
   function showPopupForIndex(index, anchorCoord = null) {
@@ -713,8 +750,8 @@ export function setupQuery(
     focusFeature(item.olFeature, false);
     highlightCardInPanel(item.cardEl);
 
-    popupEl.hidden = false;
     popupOverlay.setPosition(coord);
+    animatePanel(popupEl, true, {durationMs: 300});
   }
 
   btnPopupPrev.addEventListener('click', () => {
@@ -843,6 +880,18 @@ export function setupQuery(
 
   layerManager.subscribe(() => {
     populateLayerSelect();
+    if (
+      !suppressAutoRequery &&
+      lastExecutedQuery?.type === 'graphic' &&
+      (queryLayerSelect.value || '__active__') === '__active__'
+    ) {
+      executeGraphicalQuery(
+        lastExecutedQuery.kind,
+        lastExecutedQuery.extent3857,
+        lastExecutedQuery.clickCoord3857,
+        true
+      );
+    }
   });
 
   // --- Exportar resultados actuales a CSV ---
@@ -901,6 +950,7 @@ export function setupQuery(
     hidePopup();
     flatResults = [];
     currentGroups = [];
+    lastExecutedQuery = null;
     activeCardEl = null;
     lastPopupCoord = null;
     btnClearQuery.disabled = true;
@@ -1109,6 +1159,7 @@ export function setupQuery(
     }
 
     const ticket = ++queryTicket;
+    lastExecutedQuery = {type: 'alpha'};
     const selectedTarget = overrideTarget || queryLayerSelect.value || '__quick__';
     const selectedField = queryFieldSelect ? queryFieldSelect.value : '__all__';
 
@@ -1271,14 +1322,37 @@ export function setupQuery(
   // --- Ejecutar consulta gráfica (punto o rectángulo) ---
   let queryTicket = 0;
 
-  async function executeGraphicalQuery(kind, extent3857, clickCoord3857 = null) {
+  async function executeGraphicalQuery(
+    kind,
+    extent3857,
+    clickCoord3857 = null,
+    isFilterRefresh = false
+  ) {
     const ticket = ++queryTicket;
+    lastExecutedQuery = {
+      type: 'graphic',
+      kind,
+      extent3857: [...extent3857],
+      clickCoord3857: clickCoord3857 ? [...clickCoord3857] : null,
+    };
     const selectedTarget = queryLayerSelect.value || '__active__';
 
     let targetLayers = [];
     if (selectedTarget === '__active__') {
       targetLayers = layerManager.getActiveLayers();
       if (targetLayers.length === 0) {
+        if (isFilterRefresh) {
+          querySummaryEl.hidden = false;
+          querySummaryEl.textContent = 'Sin capas activas';
+          highlightSource.clear();
+          focusedSource.clear();
+          hidePopup();
+          flatResults = [];
+          currentGroups = [];
+          if (queryBadge) queryBadge.hidden = true;
+          renderEmptyPrompt();
+          return;
+        }
         navController.showToast('Activá al menos una capa o elegí una capa en el selector');
         dashboardTabs.setActiveTab('query');
         layerManager.openPanel();
@@ -1294,7 +1368,9 @@ export function setupQuery(
       if (found) {
         targetLayers = [found];
         if (!found.olLayer.getVisible()) {
+          suppressAutoRequery = true;
           layerManager.setLayerVisible(found.id, true);
+          suppressAutoRequery = false;
         }
       }
     }
@@ -1318,9 +1394,11 @@ export function setupQuery(
     }
 
     // En rectángulo abrimos el panel; en punto cambiamos pestaña si ya está abierto y mostramos popup en el mapa
-    dashboardTabs.setActiveTab('query');
-    if (kind === 'box') {
-      layerManager.openPanel();
+    if (!isFilterRefresh) {
+      dashboardTabs.setActiveTab('query');
+      if (kind === 'box') {
+        layerManager.openPanel();
+      }
     }
 
     btnClearQuery.disabled = false;
@@ -1398,8 +1476,8 @@ export function setupQuery(
 
     renderResultGroups(groupsWithMatches);
 
-    // En consulta por punto, mostrar popup flotante Clear Glass directo sobre el punto
-    if (kind === 'point' && flatResults.length > 0) {
+    // En consulta por punto directa desde el mapa, mostrar popup flotante sobre el punto
+    if (!isFilterRefresh && kind === 'point' && flatResults.length > 0) {
       showPopupForIndex(0, clickCoord3857);
     }
   }
