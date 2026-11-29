@@ -18,135 +18,14 @@ const CATEGORY_COLORS = {
   Otro: '#2c2c2e',
 };
 
-function escapeXml(value) {
+const API_ENDPOINT = '/api/puntos-interes';
+
+function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-/**
- * Construye XML estándar OGC WFS-T 1.1.0 Insert para GeoServer -> PostGIS.
- */
-function buildWfsInsertXml({nombre, categoria, provincia, descripcion, creadoEn, lon, lat}) {
-  const ws = GEOSERVER_CONFIG.workspace;
-  const ns = GEOSERVER_CONFIG.featureNS;
-  const layer = GEOSERVER_CONFIG.editableLayer;
-
-  const optionalTags = [
-    provincia ? `<${ws}:provincia>${escapeXml(provincia)}</${ws}:provincia>` : '',
-    descripcion ? `<${ws}:descripcion>${escapeXml(descripcion)}</${ws}:descripcion>` : '',
-    creadoEn ? `<${ws}:creado_en>${escapeXml(creadoEn)}</${ws}:creado_en>` : '',
-  ]
-    .filter(Boolean)
-    .join('\n      ');
-
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<wfs:Transaction service="WFS" version="1.1.0"
-  xmlns:wfs="http://www.opengis.net/wfs"
-  xmlns:gml="http://www.opengis.net/gml"
-  xmlns:${ws}="${ns}">
-  <wfs:Insert>
-    <${ws}:${layer}>
-      <${ws}:nombre>${escapeXml(nombre)}</${ws}:nombre>
-      <${ws}:categoria>${escapeXml(categoria)}</${ws}:categoria>
-      ${optionalTags}
-      <${ws}:geom>
-        <gml:Point srsName="http://www.opengis.net/gml/srs/epsg.xml#4326">
-          <gml:pos>${lon.toFixed(6)} ${lat.toFixed(6)}</gml:pos>
-        </gml:Point>
-      </${ws}:geom>
-    </${ws}:${layer}>
-  </wfs:Insert>
-</wfs:Transaction>`;
-}
-
-/**
- * Construye XML estándar OGC WFS-T 1.1.0 Update (atributos + geometría) por FeatureId.
- */
-function buildWfsUpdateXml(fid, {nombre, categoria, provincia, descripcion, lon, lat}) {
-  const ws = GEOSERVER_CONFIG.workspace;
-  const ns = GEOSERVER_CONFIG.featureNS;
-  const layer = GEOSERVER_CONFIG.editableLayer;
-
-  const propXml = (name, value) =>
-    value !== '' && value !== null && value !== undefined
-      ? `<wfs:Property><wfs:Name>${name}</wfs:Name><wfs:Value>${escapeXml(value)}</wfs:Value></wfs:Property>`
-      : `<wfs:Property><wfs:Name>${name}</wfs:Name></wfs:Property>`;
-
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<wfs:Transaction service="WFS" version="1.1.0"
-  xmlns:wfs="http://www.opengis.net/wfs"
-  xmlns:ogc="http://www.opengis.net/ogc"
-  xmlns:gml="http://www.opengis.net/gml"
-  xmlns:${ws}="${ns}">
-  <wfs:Update typeName="${ws}:${layer}">
-    ${propXml('nombre', nombre)}
-    ${propXml('categoria', categoria)}
-    ${propXml('provincia', provincia)}
-    ${propXml('descripcion', descripcion)}
-    <wfs:Property>
-      <wfs:Name>geom</wfs:Name>
-      <wfs:Value>
-        <gml:Point srsName="http://www.opengis.net/gml/srs/epsg.xml#4326">
-          <gml:pos>${lon.toFixed(6)} ${lat.toFixed(6)}</gml:pos>
-        </gml:Point>
-      </wfs:Value>
-    </wfs:Property>
-    <ogc:Filter>
-      <ogc:FeatureId fid="${escapeXml(fid)}"/>
-    </ogc:Filter>
-  </wfs:Update>
-</wfs:Transaction>`;
-}
-
-/**
- * Construye XML estándar OGC WFS-T 1.1.0 Delete por FeatureId.
- */
-function buildWfsDeleteXml(fid) {
-  const ws = GEOSERVER_CONFIG.workspace;
-  const ns = GEOSERVER_CONFIG.featureNS;
-  const layer = GEOSERVER_CONFIG.editableLayer;
-
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<wfs:Transaction service="WFS" version="1.1.0"
-  xmlns:wfs="http://www.opengis.net/wfs"
-  xmlns:ogc="http://www.opengis.net/ogc"
-  xmlns:${ws}="${ns}">
-  <wfs:Delete typeName="${ws}:${layer}">
-    <ogc:Filter>
-      <ogc:FeatureId fid="${escapeXml(fid)}"/>
-    </ogc:Filter>
-  </wfs:Delete>
-</wfs:Transaction>`;
-}
-
-/**
- * Envía una transacción WFS-T a GeoServer vía el proxy Vite y verifica el conteo esperado.
- */
-async function sendWfsTransaction(xmlBody, expectedTag) {
-  const response = await fetch(GEOSERVER_CONFIG.wfstUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'text/xml; charset=utf-8',
-    },
-    body: xmlBody,
-  });
-
-  const responseText = await response.text();
-  if (!response.ok || /ExceptionReport/i.test(responseText)) {
-    throw new Error(responseText || `HTTP ${response.status}`);
-  }
-
-  const re = new RegExp(`<[^>]*${expectedTag}[^>]*>(\\d+)<`, 'i');
-  const match = responseText.match(re);
-  const count = match ? Number(match[1]) : 0;
-  if (count < 1) {
-    throw new Error(`GeoServer no confirmó la operación (${expectedTag}=0).`);
-  }
-  return count;
+    .replace(/"/g, '&quot;');
 }
 
 /**
@@ -177,10 +56,11 @@ async function detectProvinceAtLonLat(lon, lat) {
 
 /**
  * Configura el gestor CRUD completo (Crear, Listar, Modificar geometría/atributos y Eliminar)
- * de elementos en la capa vectorial PostGIS `public.puntos_interes` mediante GeoServer WFS-T.
+ * de elementos en `public.puntos_interes` a través del backend de Vite (compatible automáticamente
+ * con PostGIS tanto en puerto 5433 como en puerto 5432 y auto-publicación en GeoServer).
  *
  * @param {import('ol/Map').default} map
- * @param {{ setLayerVisible: (id: string, visible: boolean) => void, refreshLayer: (id: string) => void }} layerManager
+ * @param {{ getLayers: () => any[], setLayerListed: (id: string, listed: boolean) => void, setLayerVisible: (id: string, visible: boolean) => void, refreshLayer: (id: string) => void, reload: () => Promise<void> }} layerManager
  * @param {{ getMode: () => string, setMode: (mode: string, notify?: boolean) => void, showToast: (msg: string) => void, onModeChange: (fn: (mode: string) => void) => void }} navController
  */
 export function setupFeatureEditor(map, layerManager, navController) {
@@ -241,7 +121,7 @@ export function setupFeatureEditor(map, layerManager, navController) {
   // --- Estado ---
   /** @type {'form' | 'list'} */
   let editorTab = 'form';
-  /** @type {string | null} FeatureId de GeoServer cuando se está editando (ej. "puntos_interes.1") */
+  /** @type {string | null} FeatureId ej. "puntos_interes.1" */
   let editingFid = null;
   /** @type {[number, number] | null} [lon, lat] */
   let selectedLonLat = null;
@@ -328,7 +208,7 @@ export function setupFeatureEditor(map, layerManager, navController) {
   });
   btnTabList.addEventListener('click', () => setEditorTab('list'));
 
-  // --- Cargar un elemento existente en modo edición (atributos + geometría movible) ---
+  // --- Cargar un elemento existente en modo edición ---
   function startEditingFeature(rawFeature) {
     if (!rawFeature) return;
     const props = rawFeature.properties || {};
@@ -372,7 +252,6 @@ export function setupFeatureEditor(map, layerManager, navController) {
     setEditorTab('form');
     updateSubmitState();
 
-    // Centrar suavemente en el elemento a editar
     view.animate({
       center: coord3857,
       zoom: Math.max(view.getZoom() || 8, 10),
@@ -380,46 +259,60 @@ export function setupFeatureEditor(map, layerManager, navController) {
     });
   }
 
-  // --- Consultar lista actualizada de elementos guardados en PostGIS ---
+  // --- Consultar lista actualizada directamente desde PostGIS (/api/puntos-interes) ---
   async function loadSavedFeatures() {
-    const params = new URLSearchParams({
-      service: 'WFS',
-      version: '1.0.0',
-      request: 'GetFeature',
-      typeName: `${GEOSERVER_CONFIG.workspace}:${GEOSERVER_CONFIG.editableLayer}`,
-      outputFormat: 'application/json',
-      srsName: 'EPSG:4326',
-      _t: String(Date.now()),
-    });
-
     try {
-      const res = await fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await fetch(`${API_ENDPOINT}?_t=${Date.now()}`);
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
       savedFeatures = Array.isArray(data.features) ? data.features : [];
       savedCountEl.textContent = String(savedFeatures.length);
-      // Mostrar "Puntos de interés" en el dashboard solo si tiene al menos 1 elemento
+
       layerManager.setLayerListed(
         GEOSERVER_CONFIG.editableLayer,
         savedFeatures.length > 0
       );
+
       if (editorTab === 'list') {
         renderSavedList();
       }
     } catch (error) {
       console.error('Error al cargar elementos guardados:', error);
       if (editorTab === 'list') {
-        savedListEl.innerHTML = `<div class="editor-empty">No se pudieron cargar los elementos desde GeoServer.</div>`;
+        savedListEl.innerHTML = `<div class="editor-empty">${escapeHtml(
+          error.message || 'No se pudieron cargar los elementos desde PostGIS.'
+        )}</div>`;
       }
     }
+  }
+
+  // Asegura que GeoServer WMS ya tenga registrada la capa en el administrador tras el primer alta en una PC nueva
+  async function syncWmsCatalogAndRefresh() {
+    layerManager.setLayerListed(GEOSERVER_CONFIG.editableLayer, true);
+    const known = layerManager
+      .getLayers()
+      .some((l) => l.id === GEOSERVER_CONFIG.editableLayer);
+    if (!known && typeof layerManager.reload === 'function') {
+      await layerManager.reload();
+    }
+    layerManager.refreshLayer(GEOSERVER_CONFIG.editableLayer);
   }
 
   async function deleteFeatureByFid(fid, label) {
     isSaving = true;
     updateSubmitState();
     try {
-      const xml = buildWfsDeleteXml(fid);
-      await sendWfsTransaction(xml, 'totalDeleted');
+      const res = await fetch(
+        `${API_ENDPOINT}?fid=${encodeURIComponent(fid)}`,
+        {method: 'DELETE'}
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+
       layerManager.refreshLayer(GEOSERVER_CONFIG.editableLayer);
       notifyMutation({
         action: 'delete',
@@ -436,8 +329,8 @@ export function setupFeatureEditor(map, layerManager, navController) {
         setEditorTab('list');
       }
     } catch (error) {
-      console.error('Error al eliminar elemento WFS-T:', error);
-      setFeedback('No se pudo eliminar el elemento en PostGIS.', true);
+      console.error('Error al eliminar elemento:', error);
+      setFeedback(error.message || 'No se pudo eliminar el elemento en PostGIS.', true);
       navController.showToast('Error al eliminar el elemento');
     } finally {
       isSaving = false;
@@ -459,7 +352,6 @@ export function setupFeatureEditor(map, layerManager, navController) {
     }
 
     const fragment = document.createDocumentFragment();
-    // Mostrar los más recientes primero
     const sorted = [...savedFeatures].reverse();
 
     for (const raw of sorted) {
@@ -481,15 +373,14 @@ export function setupFeatureEditor(map, layerManager, navController) {
       info.innerHTML = `
         <div class="saved-item-title-row">
           <span class="category-dot" style="background: ${color}"></span>
-          <span class="saved-item-name">${escapeXml(nombre)}</span>
+          <span class="saved-item-name">${escapeHtml(nombre)}</span>
         </div>
-        <span class="saved-item-meta">${escapeXml(categoria)}${provincia ? ` · ${escapeXml(provincia)}` : ''}</span>
+        <span class="saved-item-meta">${escapeHtml(categoria)}${provincia ? ` · ${escapeHtml(provincia)}` : ''}</span>
       `;
 
       const actions = document.createElement('div');
       actions.className = 'saved-item-actions';
 
-      // Zoom al elemento
       if (Array.isArray(coords) && coords.length >= 2) {
         const zoomBtn = document.createElement('button');
         zoomBtn.type = 'button';
@@ -515,7 +406,6 @@ export function setupFeatureEditor(map, layerManager, navController) {
         actions.appendChild(zoomBtn);
       }
 
-      // Editar elemento
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'layer-action-btn';
@@ -530,7 +420,6 @@ export function setupFeatureEditor(map, layerManager, navController) {
       editBtn.addEventListener('click', () => startEditingFeature(raw));
       actions.appendChild(editBtn);
 
-      // Eliminar elemento (confirmación segura en 2 clics)
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'layer-action-btn saved-delete-btn';
@@ -667,7 +556,7 @@ export function setupFeatureEditor(map, layerManager, navController) {
     }
   });
 
-  // --- Guardar (Insert o Update) en PostGIS vía GeoServer WFS-T ---
+  // --- Guardar (POST o PUT) en PostGIS ---
   editorForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!selectedLonLat || isSaving) return;
@@ -693,16 +582,25 @@ export function setupFeatureEditor(map, layerManager, navController) {
 
     try {
       if (isUpdate) {
-        const xmlBody = buildWfsUpdateXml(editingFid, {
-          nombre,
-          categoria,
-          provincia,
-          descripcion,
-          lon,
-          lat,
+        const res = await fetch(API_ENDPOINT, {
+          method: 'PUT',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            fid: editingFid,
+            nombre,
+            categoria,
+            provincia,
+            descripcion,
+            lon,
+            lat,
+          }),
         });
-        await sendWfsTransaction(xmlBody, 'totalUpdated');
-        layerManager.refreshLayer(GEOSERVER_CONFIG.editableLayer);
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        await syncWmsCatalogAndRefresh();
         notifyMutation({
           action: 'update',
           layerId: GEOSERVER_CONFIG.editableLayer,
@@ -713,26 +611,34 @@ export function setupFeatureEditor(map, layerManager, navController) {
         await loadSavedFeatures();
         setEditorTab('list');
       } else {
-        const xmlBody = buildWfsInsertXml({
-          nombre,
-          categoria,
-          provincia,
-          descripcion,
-          creadoEn,
-          lon,
-          lat,
+        const res = await fetch(API_ENDPOINT, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            nombre,
+            categoria,
+            provincia,
+            descripcion,
+            creadoEn,
+            lon,
+            lat,
+          }),
         });
-        await sendWfsTransaction(xmlBody, 'totalInserted');
-        layerManager.setLayerListed(GEOSERVER_CONFIG.editableLayer, true);
-        layerManager.refreshLayer(GEOSERVER_CONFIG.editableLayer);
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        await syncWmsCatalogAndRefresh();
         navController.showToast(`«${nombre}» guardado en PostGIS`);
         resetFormToCreate();
         await loadSavedFeatures();
       }
     } catch (error) {
-      console.error('Error en transacción WFS-T:', error);
+      console.error('Error al guardar en PostGIS:', error);
       setFeedback(
-        'No se pudo guardar en PostGIS. Verificá que GeoServer y PostGIS estén activos.',
+        error.message ||
+          'No se pudo guardar en PostGIS. Verificá que Docker (postgis y geoserver) esté activo.',
         true
       );
     } finally {
