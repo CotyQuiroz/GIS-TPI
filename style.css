@@ -108,9 +108,9 @@ body,
   100% { background-position: -50% 0; }
 }
 
-/* Ajuste suave del mapa base "Plano" para igualar el tono celeste/crema de OSM sin rutas ni vegetación */
-.basemap-plain-layer {
-  filter: saturate(0.65) hue-rotate(-6deg) contrast(0.95) brightness(1.01);
+/* Lienzo limpio neutro cuando el usuario selecciona Mapa base -> "Ninguno" */
+#map.is-basemap-none {
+  background: #f4f5f7;
 }
 
 /* --- Superficie iPhone Clear Glass --- */
@@ -2213,7 +2213,7 @@ body,
   display: flex;
   flex-direction: column;
   gap: 7px;
-  max-height: 210px;
+  max-height: 290px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -2295,6 +2295,113 @@ body,
   border-radius: 9px;
   padding: 5px 8px;
   line-height: 1.35;
+}
+
+/* Tarjeta KPI y tabla estadística Clear Glass para resultados matemáticos en PostGIS */
+.ai-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+.ai-kpi-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ai-kpi-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ai-kpi-value {
+  font-family: var(--font-mono);
+  font-size: 1.12rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+}
+
+.ai-kpi-subgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(24, 24, 27, 0.08);
+}
+
+.ai-kpi-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 7px;
+  border-radius: 8px;
+  background: rgba(24, 24, 27, 0.04);
+}
+
+.ai-kpi-stat-label {
+  font-size: 0.64rem;
+  color: var(--text-secondary);
+  line-height: 1.2;
+}
+
+.ai-kpi-stat-val {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ai-metrics-table-wrap {
+  margin-top: 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  overflow-x: auto;
+  max-height: 165px;
+  overflow-y: auto;
+}
+
+.ai-metrics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.71rem;
+}
+
+.ai-metrics-table th,
+.ai-metrics-table td {
+  padding: 5px 8px;
+  text-align: left;
+  border-bottom: 1px solid rgba(24, 24, 27, 0.07);
+}
+
+.ai-metrics-table th {
+  position: sticky;
+  top: 0;
+  background: rgba(248, 250, 252, 0.94);
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ai-metrics-table tr:last-child td {
+  border-bottom: none;
+}
+
+.ai-metrics-table th.is-num,
+.ai-metrics-table td.is-num {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-weight: 600;
 }
 
 .ai-msg-meta code {

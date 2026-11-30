@@ -80,8 +80,49 @@ function sanitizeSelectSql(rawSql) {
   return cleaned;
 }
 
+function quoteIdent(ident) {
+  return `"${String(ident).replace(/"/g, '""')}"`;
+}
+
+async function runTabularMetricsSql(client, selectSql, maxRows = 25) {
+  const safeSql = sanitizeSelectSql(selectSql);
+  const probe = await client.query(`SELECT * FROM (${safeSql}) AS _mprobe LIMIT 0`);
+  const nonGeomCols = probe.fields
+    .map((f) => f.name)
+    .filter((name) => !/^(geom|the_geom|geometry)$/i.test(name));
+
+  if (nonGeomCols.length === 0) {
+    return {columns: [], rows: []};
+  }
+
+  const colList = nonGeomCols.map((c) => `_mrow.${quoteIdent(c)}`).join(', ');
+  const res = await client.query(
+    `SELECT ${colList} FROM (${safeSql}) AS _mrow LIMIT ${Number(maxRows)}`
+  );
+  return {
+    columns: nonGeomCols,
+    rows: res.rows || [],
+  };
+}
+
 async function runSqlAsGeoJSON(client, selectSql, maxRows = 800) {
   const safeSql = sanitizeSelectSql(selectSql);
+  const emptyCollection = {
+    type: 'FeatureCollection',
+    totalFeatures: 0,
+    features: [],
+  };
+
+  const probe = await client.query(`SELECT * FROM (${safeSql}) AS _probe LIMIT 0`);
+  const geomField = probe.fields.find((f) => f.name.toLowerCase() === 'geom');
+
+  // Si la consulta es puramente matemática/tabular sin columna geom, devolver métricas sin fallar
+  if (!geomField) {
+    const fallbackMetrics = await runTabularMetricsSql(client, safeSql, 25);
+    return {geojson: emptyCollection, fallbackMetrics};
+  }
+
+  const geomCol = quoteIdent(geomField.name);
   const wrapped = `
     WITH _ai_raw AS (
       ${safeSql}
@@ -98,14 +139,14 @@ async function runSqlAsGeoJSON(client, selectSql, maxRows = 800) {
             'type', 'Feature',
             'geometry', ST_AsGeoJSON(
               CASE
-                WHEN ST_SRID(_ai_limited.geom) = 0 THEN ST_SetSRID(_ai_limited.geom, 4326)
-                WHEN ST_SRID(_ai_limited.geom) <> 4326 THEN ST_Transform(_ai_limited.geom, 4326)
-                ELSE _ai_limited.geom
+                WHEN ST_SRID(_ai_limited.${geomCol}) = 0 THEN ST_SetSRID(_ai_limited.${geomCol}, 4326)
+                WHEN ST_SRID(_ai_limited.${geomCol}) <> 4326 THEN ST_Transform(_ai_limited.${geomCol}, 4326)
+                ELSE _ai_limited.${geomCol}
               END
             )::json,
-            'properties', to_jsonb(_ai_limited) - 'geom'
+            'properties', to_jsonb(_ai_limited) - '${geomField.name.replace(/'/g, "''")}'
           )
-        ) FILTER (WHERE _ai_limited.geom IS NOT NULL AND NOT ST_IsEmpty(_ai_limited.geom)),
+        ) FILTER (WHERE _ai_limited.${geomCol} IS NOT NULL AND NOT ST_IsEmpty(_ai_limited.${geomCol})),
         '[]'::json
       )
     ) AS geojson
@@ -113,13 +154,10 @@ async function runSqlAsGeoJSON(client, selectSql, maxRows = 800) {
   `;
 
   const result = await client.query(wrapped);
-  return (
-    result.rows[0]?.geojson || {
-      type: 'FeatureCollection',
-      totalFeatures: 0,
-      features: [],
-    }
-  );
+  return {
+    geojson: result.rows[0]?.geojson || emptyCollection,
+    fallbackMetrics: null,
+  };
 }
 
 function readJsonBody(req) {
@@ -549,7 +587,7 @@ function postgisBackendPlugin(env) {
       }
     });
 
-    // --- Endpoint READ ONLY para consultas espaciales del Asistente IA ---
+    // --- Endpoint READ ONLY para consultas espaciales y matemáticas del Asistente IA ---
     middlewares.use('/api/spatial-sql', async (req, res) => {
       if (req.method !== 'POST') {
         sendJson(res, 405, {error: 'Method not allowed'});
@@ -560,24 +598,55 @@ function postgisBackendPlugin(env) {
       try {
         const pool = await getReadyPool();
         const payload = await readJsonBody(req);
-        const {sql, contextSql} = payload;
+        const {sql, contextSql, metricsSql, detailsSql} = payload;
+
+        const hasSql = Boolean(sql && String(sql).trim());
+        const hasMetricsSql = Boolean(metricsSql && String(metricsSql).trim());
+        const hasDetailsSql = Boolean(detailsSql && String(detailsSql).trim());
+        if (!hasSql && !hasMetricsSql && !hasDetailsSql) {
+          sendJson(res, 400, {error: 'No se recibió ninguna consulta SQL para ejecutar.'});
+          return;
+        }
 
         client = await pool.connect();
         await client.query('BEGIN TRANSACTION READ ONLY');
-        await client.query("SET LOCAL statement_timeout = '10000'");
+        await client.query("SET LOCAL statement_timeout = '25000'");
 
-        const mainGeojson = await runSqlAsGeoJSON(client, sql, 800);
+        let metrics = null;
+        if (hasMetricsSql) {
+          metrics = await runTabularMetricsSql(client, metricsSql, 25);
+        }
+
+        let details = null;
+        if (hasDetailsSql) {
+          details = await runTabularMetricsSql(client, detailsSql, 60);
+        }
+
+        let mainGeojson = {
+          type: 'FeatureCollection',
+          totalFeatures: 0,
+          features: [],
+        };
+        if (hasSql) {
+          const mainOut = await runSqlAsGeoJSON(client, sql, 800);
+          mainGeojson = mainOut.geojson;
+          if (!metrics && mainOut.fallbackMetrics?.columns?.length) {
+            metrics = mainOut.fallbackMetrics;
+          }
+        }
+
         let contextGeojson = null;
         if (contextSql && String(contextSql).trim()) {
           try {
-            contextGeojson = await runSqlAsGeoJSON(client, contextSql, 200);
+            const ctxOut = await runSqlAsGeoJSON(client, contextSql, 200);
+            contextGeojson = ctxOut.geojson;
           } catch {
             contextGeojson = null;
           }
         }
 
         await client.query('ROLLBACK');
-        sendJson(res, 200, {geojson: mainGeojson, contextGeojson});
+        sendJson(res, 200, {geojson: mainGeojson, contextGeojson, metrics, details});
       } catch (err) {
         if (client) {
           await client.query('ROLLBACK').catch(() => {});

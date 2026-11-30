@@ -104,7 +104,7 @@
             <div class="segmented-control" role="group" aria-label="Selector de mapa base">
               <button type="button" class="seg-btn is-active" data-basemap="osm" aria-pressed="true">OSM</button>
               <button type="button" class="seg-btn" data-basemap="satellite" aria-pressed="false">Satélite</button>
-              <button type="button" class="seg-btn" data-basemap="plain" aria-pressed="false">Plano</button>
+              <button type="button" class="seg-btn" data-basemap="none" aria-pressed="false">Ninguno</button>
             </div>
           </div>
 
@@ -306,6 +306,7 @@
       <!-- Bandeja desplegable Clear Glass con sugerencias e historial de respuestas -->
       <div id="ai-drawer" class="ai-drawer glass-panel" hidden>
         <div class="ai-suggestions" aria-label="Ejemplos rápidos">
+          <button type="button" class="ai-suggestion-chip" data-ai-prompt="Decime la cantidad total de población de la provincia de Corrientes">Población total de Corrientes</button>
           <button type="button" class="ai-suggestion-chip" data-ai-prompt="Mostrame las localidades en un radio de 10km de la Ruta Nacional 11 en Chaco">Localidades a 10km de RN 11 (Chaco)</button>
           <button type="button" class="ai-suggestion-chip" data-ai-prompt="Escuelas dentro de la provincia de Córdoba">Escuelas en Córdoba</button>
           <button type="button" class="ai-suggestion-chip" data-ai-prompt="Ríos navegables de Argentina">Ríos navegables</button>
