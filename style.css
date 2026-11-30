@@ -593,6 +593,10 @@ body,
   line-height: 1.4;
 }
 
+.legend-empty .retry-btn {
+  align-self: center;
+}
+
 .legend-card {
   flex: 0 0 auto;
   border-radius: 14px;
@@ -941,6 +945,10 @@ body,
 .query-empty span {
   font-size: 0.74rem;
   line-height: 1.45;
+}
+
+.query-empty .retry-btn {
+  align-self: center;
 }
 
 .query-layer-group {
