@@ -210,6 +210,173 @@ function postgisBackendPlugin(env) {
   let geoServerPublished = false;
   let initPromise = null;
 
+  /** @type {Map<string, Buffer>} */
+  const binaryPointsCache = new Map();
+  /** @type {Map<string, any[]>} */
+  const provinceCountsCache = new Map();
+  /** @type {Map<number, {provId: number, provincia: string, x: number, y: number, extent: number[]}> | null} */
+  let cachedProvincesMap = null;
+  /** @type {Set<string> | null} */
+  let cachedPointTableSet = null;
+
+  function lonLatToMercator(lonRaw, latRaw) {
+    const DEG2RAD = Math.PI / 180;
+    const R = 6378137;
+    const lon = Number(lonRaw);
+    const lat = Math.max(-85.05112878, Math.min(85.05112878, Number(latRaw)));
+    return [
+      lon * DEG2RAD * R,
+      Math.log(Math.tan(Math.PI / 4 + (lat * DEG2RAD) / 2)) * R,
+    ];
+  }
+
+  async function getProvincesCatalogMap(pool) {
+    if (cachedProvincesMap) return cachedProvincesMap;
+    const res = await pool.query(`
+      SELECT
+        id,
+        provincia,
+        ST_X((ST_MaximumInscribedCircle(geom)).center) AS cx,
+        ST_Y((ST_MaximumInscribedCircle(geom)).center) AS cy,
+        ST_XMin(geom) AS minx,
+        ST_YMin(geom) AS miny,
+        ST_XMax(geom) AS maxx,
+        ST_YMax(geom) AS maxy
+      FROM public.provincias
+      WHERE geom IS NOT NULL
+      ORDER BY id ASC
+    `);
+    const map = new Map();
+    for (const r of res.rows) {
+      const [x, y] = lonLatToMercator(r.cx, r.cy);
+      const [minX, minY] = lonLatToMercator(r.minx, r.miny);
+      const [maxX, maxY] = lonLatToMercator(r.maxx, r.maxy);
+      map.set(Number(r.id), {
+        provId: Number(r.id),
+        provincia: String(r.provincia || '').trim(),
+        x,
+        y,
+        extent: [minX, minY, maxX, maxY],
+      });
+    }
+    cachedProvincesMap = map;
+    return map;
+  }
+
+  async function computeLayerProvinceSummary(pool, rawLayer) {
+    const provMap = await getProvincesCatalogMap(pool);
+    const safeTable = quoteIdent(rawLayer);
+
+    const totalRes = await pool.query(
+      `SELECT COUNT(*)::int AS c FROM public.${safeTable} WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)`
+    );
+    const totalCount = totalRes.rows[0]?.c || 0;
+    if (totalCount === 0) return [];
+
+    let countRows;
+    if (totalCount <= 3500) {
+      // Tablas chicas/medianas (puertos, balizas, salud, puntos_interes, etc.): asignación 100% exacta incluyendo puntos costeros
+      const q = await pool.query(`
+        SELECT pr.id AS prov_id, COUNT(*)::int AS cnt
+        FROM public.${safeTable} pt
+        CROSS JOIN LATERAL (
+          SELECT p.id
+          FROM public.provincias p
+          ORDER BY p.geom <-> pt.geom
+          LIMIT 1
+        ) pr
+        WHERE pt.geom IS NOT NULL AND NOT ST_IsEmpty(pt.geom)
+        GROUP BY pr.id
+      `);
+      countRows = q.rows;
+    } else if (totalCount <= 15000) {
+      // Tablas de ~4k-15k (ej. localidades, marcas_y_senales, puente_red_vial_puntos): GIST + rescate costero exacto
+      const q = await pool.query(`
+        WITH hits AS (
+          SELECT DISTINCT ON (pt.ctid) pt.ctid AS rid, p.id AS prov_id
+          FROM public.provincias p
+          JOIN public.${safeTable} pt ON ST_Intersects(p.geom, pt.geom)
+        ),
+        missed_rids AS (
+          SELECT ctid AS rid FROM public.${safeTable} WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
+          EXCEPT
+          SELECT rid FROM hits
+        ),
+        nearest_hits AS (
+          SELECT (
+            SELECT p.id FROM public.provincias p
+            ORDER BY p.geom <-> pt.geom LIMIT 1
+          ) AS prov_id
+          FROM missed_rids m
+          JOIN public.${safeTable} pt ON pt.ctid = m.rid
+        ),
+        all_assigned AS (
+          SELECT prov_id FROM hits
+          UNION ALL
+          SELECT prov_id FROM nearest_hits WHERE prov_id IS NOT NULL
+        )
+        SELECT prov_id, COUNT(*)::int AS cnt FROM all_assigned GROUP BY prov_id
+      `);
+      countRows = q.rows;
+    } else {
+      // Tablas masivas (>15k, ej. otras_edificaciones con 96k): escaneo directo por índice GIST
+      const q = await pool.query(`
+        SELECT p.id AS prov_id, COUNT(*)::int AS cnt
+        FROM public.provincias p
+        JOIN public.${safeTable} pt ON ST_Intersects(p.geom, pt.geom)
+        GROUP BY p.id
+      `);
+      countRows = q.rows;
+    }
+
+    const out = [];
+    for (const r of countRows) {
+      const cnt = Number(r.cnt) || 0;
+      if (cnt <= 0) continue;
+      const meta = provMap.get(Number(r.prov_id));
+      if (!meta) continue;
+      out.push({
+        provId: meta.provId,
+        provincia: meta.provincia,
+        count: cnt,
+        x: meta.x,
+        y: meta.y,
+        extent: meta.extent,
+      });
+    }
+    out.sort((a, b) => b.count - a.count);
+    return out;
+  }
+
+  async function getPointTablesSet(pool) {
+    const res = await pool.query(`
+      SELECT f_table_name AS tbl
+      FROM geometry_columns
+      WHERE f_table_schema = 'public'
+        AND UPPER(type) IN ('POINT', 'MULTIPOINT')
+      ORDER BY f_table_name ASC
+    `);
+    cachedPointTableSet = new Set(res.rows.map((r) => r.tbl));
+    return cachedPointTableSet;
+  }
+
+  function encodeRowsToMercatorBuffer(rows) {
+    const buf = new Float32Array(rows.length * 2);
+    const DEG2RAD = Math.PI / 180;
+    const R = 6378137;
+    let outIdx = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const lon = Number(rows[i].x);
+      const latRaw = Number(rows[i].y);
+      if (!Number.isFinite(lon) || !Number.isFinite(latRaw)) continue;
+      const lat = Math.max(-85.05112878, Math.min(85.05112878, latRaw));
+      buf[outIdx++] = lon * DEG2RAD * R;
+      buf[outIdx++] = Math.log(Math.tan(Math.PI / 4 + (lat * DEG2RAD) / 2)) * R;
+    }
+    const trimmed = outIdx === buf.length ? buf : buf.subarray(0, outIdx);
+    return Buffer.from(trimmed.buffer, trimmed.byteOffset, trimmed.byteLength);
+  }
+
   async function probeCandidate(port, database) {
     const testPool = new Pool({
       host,
@@ -509,6 +676,7 @@ function postgisBackendPlugin(env) {
             [nombre, categoria, provincia, descripcion, creadoEn, lon, lat]
           );
 
+          binaryPointsCache.delete('puntos_interes');
           await ensurePublishedInGeoServer(activeDbName);
           sendJson(res, 201, {
             ok: true,
@@ -551,6 +719,7 @@ function postgisBackendPlugin(env) {
             return;
           }
 
+          binaryPointsCache.delete('puntos_interes');
           sendJson(res, 200, {ok: true, id, fid: `puntos_interes.${id}`});
           return;
         }
@@ -575,6 +744,7 @@ function postgisBackendPlugin(env) {
             return;
           }
 
+          binaryPointsCache.delete('puntos_interes');
           sendJson(res, 200, {ok: true, id, fid: `puntos_interes.${id}`});
           return;
         }
@@ -583,6 +753,142 @@ function postgisBackendPlugin(env) {
       } catch (err) {
         sendJson(res, 500, {
           error: err.message || 'Error de conexión con PostGIS.',
+        });
+      }
+    });
+
+    // --- Catálogo de capas puntuales en PostGIS (para clustering automático) ---
+    middlewares.use('/api/point-layers', async (req, res) => {
+      if (req.method !== 'GET') {
+        sendJson(res, 405, {error: 'Method not allowed'});
+        return;
+      }
+      try {
+        const pool = await getReadyPool();
+        const urlObj = new URL(req.url, 'http://localhost');
+        if (urlObj.searchParams.get('refresh') === '1') {
+          cachedPointTableSet = null;
+          cachedProvincesMap = null;
+          binaryPointsCache.clear();
+          provinceCountsCache.clear();
+        }
+        const pointSet = cachedPointTableSet || (await getPointTablesSet(pool));
+        sendJson(res, 200, {layers: Array.from(pointSet)});
+      } catch (err) {
+        sendJson(res, 500, {error: err.message || 'Error al listar capas puntuales.'});
+      }
+    });
+
+    // --- Resumen de cantidad de elementos por provincia en PostGIS ---
+    middlewares.use('/api/layer-province-counts', async (req, res) => {
+      if (req.method !== 'GET') {
+        sendJson(res, 405, {error: 'Method not allowed'});
+        return;
+      }
+      try {
+        const pool = await getReadyPool();
+        const urlObj = new URL(req.url, 'http://localhost');
+        const rawLayer = (urlObj.searchParams.get('layer') || '').replace(/^.*:/, '').trim();
+        const bust = urlObj.searchParams.get('bust');
+
+        if (!rawLayer || !/^[a-zA-Z0-9_]+$/.test(rawLayer)) {
+          sendJson(res, 400, {error: 'Nombre de capa inválido.'});
+          return;
+        }
+
+        const pointSet =
+          !bust && cachedPointTableSet
+            ? cachedPointTableSet
+            : await getPointTablesSet(pool);
+
+        if (!pointSet.has(rawLayer)) {
+          sendJson(res, 404, {error: `La capa '${rawLayer}' no es una capa puntual.`});
+          return;
+        }
+
+        if (bust || rawLayer === 'puntos_interes') {
+          provinceCountsCache.delete(rawLayer);
+        }
+
+        let summary = provinceCountsCache.get(rawLayer);
+        if (!summary) {
+          summary = await computeLayerProvinceSummary(pool, rawLayer);
+          if (rawLayer !== 'puntos_interes') {
+            provinceCountsCache.set(rawLayer, summary);
+          }
+        }
+
+        sendJson(res, 200, {provinces: summary});
+      } catch (err) {
+        sendJson(res, 500, {
+          error: err.message || 'Error al agrupar puntos por provincia.',
+        });
+      }
+    });
+
+    // --- Stream binario Float32 (EPSG:3857) ultrarrápido de coordenadas puntuales ---
+    middlewares.use('/api/layer-points', async (req, res) => {
+      if (req.method !== 'GET') {
+        sendJson(res, 405, {error: 'Method not allowed'});
+        return;
+      }
+      try {
+        const pool = await getReadyPool();
+        const urlObj = new URL(req.url, 'http://localhost');
+        const rawLayer = (urlObj.searchParams.get('layer') || '').replace(/^.*:/, '').trim();
+        const bust = urlObj.searchParams.get('bust');
+
+        if (!rawLayer || !/^[a-zA-Z0-9_]+$/.test(rawLayer)) {
+          sendJson(res, 400, {error: 'Nombre de capa inválido.'});
+          return;
+        }
+
+        const pointSet =
+          !bust && cachedPointTableSet
+            ? cachedPointTableSet
+            : await getPointTablesSet(pool);
+
+        if (!pointSet.has(rawLayer)) {
+          sendJson(res, 404, {error: `La capa '${rawLayer}' no es una capa puntual.`});
+          return;
+        }
+
+        if (bust) {
+          binaryPointsCache.delete(rawLayer);
+        }
+
+        let bin = binaryPointsCache.get(rawLayer);
+        if (!bin) {
+          const safeTable = quoteIdent(rawLayer);
+          const queryRes = await pool.query(`
+            SELECT
+              ST_X((dp).geom) AS x,
+              ST_Y((dp).geom) AS y
+            FROM (
+              SELECT ST_DumpPoints(
+                CASE
+                  WHEN ST_SRID(geom) = 0 THEN ST_SetSRID(geom, 4326)
+                  WHEN ST_SRID(geom) <> 4326 THEN ST_Transform(geom, 4326)
+                  ELSE geom
+                END
+              ) AS dp
+              FROM public.${safeTable}
+              WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
+            ) AS _pts
+          `);
+          bin = encodeRowsToMercatorBuffer(queryRes.rows);
+          if (rawLayer !== 'puntos_interes') {
+            binaryPointsCache.set(rawLayer, bin);
+          }
+        }
+
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.end(bin);
+      } catch (err) {
+        sendJson(res, 500, {
+          error: err.message || 'Error al cargar puntos desde PostGIS.',
         });
       }
     });

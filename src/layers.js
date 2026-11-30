@@ -8,19 +8,23 @@ import {transformExtent} from 'ol/proj';
 import {GEOSERVER_CONFIG} from './config.js';
 import {LAYER_CATEGORIES, getLayerMetadata} from './layerCatalog.js';
 import {createCleanOsmLayer} from './cleanOsmLayer.js';
+import {createPointClusterManager} from './pointCluster.js';
 
 /**
  * Configura el gestor de capas base + renderizado optimizado de capas WMS desde GeoServer (PostGIS):
  * - Capa base OSM limpia en VectorTile (solo costas, cuerpos de agua y contornos sin nombres ni etiquetas),
  *   Satélite (Esri World Imagery) y modo Ninguno (lienzo limpio mostrando únicamente las capas de GeoServer)
- * - Motor compuesto `ImageWMS` (`image/png8`, `ratio: 1`): fusiona todas las capas activas al 100% de opacidad
+ * - Motor de agrupación espacial automática (clustering) para capas de puntos en vistas alejadas,
+ *   desagrupándose progresivamente al hacer zoom in hasta mostrar todos los elementos en detalle
+ * - Motor compuesto `ImageWMS` (`image/png8`, `ratio: 1`): fusiona todas las capas de polígonos y líneas al 100% de opacidad
  *   en UNA SOLA petición HTTP a GeoServer (evitando el cuello de botella de cientos de teselas sueltas y huecos rotos),
  *   y desacopla automáticamente cualquier capa a la que se le ajuste una opacidad personalizada (< 100%)
  * - Indicador sutil de carga en el borde superior mientras GeoServer renderiza vistas pesadas
  *
  * @param {import('ol/Map').default} map
+ * @param {{ getMode?: () => string }} [navController]
  */
-export function setupLayers(map) {
+export function setupLayers(map, navController = null) {
   const mapTargetEl = map.getTargetElement();
 
   // --- Capas base ---
@@ -127,7 +131,24 @@ export function setupLayers(map) {
     }
   }
 
-  // --- Sincronizador del motor compuesto ImageWMS ---
+  // --- Motor de agrupación espacial (clustering) para capas puntuales ---
+  const pointClusterManager = createPointClusterManager(map, {
+    onLoadStart: () => {
+      pendingLoads += 1;
+      if (loadingBarEl) loadingBarEl.classList.add('is-active');
+    },
+    onLoadEnd: () => {
+      pendingLoads = Math.max(0, pendingLoads - 1);
+      if (pendingLoads === 0 && loadingBarEl) {
+        loadingBarEl.classList.remove('is-active');
+      }
+    },
+    onFallbackChange: () => syncWmsRendering(false),
+    getMode: () => (navController && typeof navController.getMode === 'function' ? navController.getMode() : 'pan'),
+    isPanelOpen: () => !isPanelHidden,
+  });
+
+  // --- Sincronizador del motor compuesto ImageWMS + Clustering puntual ---
   function ensureSoloLayer(item) {
     if (item.soloLayer) return item.soloLayer;
     const soloSrc = new ImageWMS({
@@ -161,15 +182,21 @@ export function setupLayers(map) {
       cacheBustToken = Date.now();
     }
 
-    const activeListed = getListedLayers().filter((item) => item.visible);
+    const listedLayers = getListedLayers();
+    pointClusterManager.syncLayers(listedLayers, forceBust);
+
+    // Excluir del renderizado WMS las capas puntuales gestionadas por el motor de clustering
+    const wmsActiveListed = listedLayers.filter(
+      (item) => item.visible && !pointClusterManager.shouldClusterLayer(item.id)
+    );
 
     // Capas con opacidad 100% van fusionadas en una única petición HTTP ordenada por zIndex (abajo -> arriba)
-    const opaqueItems = activeListed
+    const opaqueItems = wmsActiveListed
       .filter((item) => item.opacity >= 0.995)
       .sort((a, b) => a.zIndex - b.zIndex || a.label.localeCompare(b.label, 'es'));
 
     const translucentIds = new Set(
-      activeListed.filter((item) => item.opacity < 0.995).map((item) => item.id)
+      wmsActiveListed.filter((item) => item.opacity < 0.995).map((item) => item.id)
     );
 
     // Gestionar capas individuales solo para las que tienen opacidad < 100%
@@ -517,6 +544,9 @@ export function setupLayers(map) {
     layersStatusEl.textContent = 'Conectando con GeoServer (PostGIS)...';
 
     try {
+      if (preserveState) {
+        await pointClusterManager.reloadCatalog();
+      }
       const capUrl = `${GEOSERVER_CONFIG.wmsUrl}?service=WMS&version=1.3.0&request=GetCapabilities`;
       const response = await fetch(capUrl);
       if (!response.ok) {
@@ -737,6 +767,7 @@ export function setupLayers(map) {
         target.visible = true;
         visibilityChanged = true;
       }
+      pointClusterManager.invalidateLayer(id);
       syncWmsRendering(true);
       if (visibilityChanged) {
         renderLayersList();

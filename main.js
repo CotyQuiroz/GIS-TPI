@@ -96,7 +96,7 @@ const map = new Map({
 
 const dashboardTabs = setupDashboardTabs();
 const navController = setupNavigation(map);
-const layerManager = setupLayers(map);
+const layerManager = setupLayers(map, navController);
 setupLegend(map, layerManager, dashboardTabs);
 const editorController = setupFeatureEditor(map, layerManager, navController);
 setupQuery(map, layerManager, navController, dashboardTabs, editorController);
