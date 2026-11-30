@@ -15,9 +15,8 @@ import {
 
 import { GEOSERVER_CONFIG } from './config.js';
 import { LAYER_CATEGORIES } from './layerCatalog.js';
+import { getMapScaleDenominator } from './legend.js';
 
-// Nivel de zoom a partir del cual se pasa del resumen por provincia a todos los elementos individuales
-const DETAIL_UNCLUSTER_ZOOM = 6.4;
 
 // Capas puntuales conocidas por defecto (respaldo inmediato mientras responde /api/point-layers)
 const KNOWN_POINT_LAYERS = new Set([
@@ -134,11 +133,128 @@ function getContrastingTextColor(hex) {
           return features;
         }
 
+// --- Agrupamiento jerárquico (localidades por provincia, demás puntos por localidad) ---
+// Distancia en píxeles por debajo de la cual dos puntos de la misma partición se agrupan
+const LOCALITY_CLUSTER_PX = 70;
+const CHILD_CLUSTER_PX = 60;
+const LOCALITY_LAYER_ID = 'localidades';
+// Los niveles se definen por ESCALA (el mismo denominador 1:N que muestra la barra inferior),
+// así lo que se ve en pantalla coincide con estos valores.
+//
+// Localidades:
+// - escala mayor a PROVINCE_LEVEL_ABOVE_SCALE: UNA burbuja por provincia
+// - entre ambos valores: grupos por cercanía, cada vez más chicos al acercarse (sin mezclar provincias)
+// - desde LOCALITY_SEPARATE_AT_SCALE: todas las localidades separadas
+const PROVINCE_LEVEL_ABOVE_SCALE = 8000000;
+const LOCALITY_SEPARATE_AT_SCALE = 666000;
+
+// Demás capas de puntos (edificios, escuelas, puentes...), cada capa por separado:
+// - escala mayor a CHILD_SHOW_AT_SCALE: no se muestran (solo se ven las localidades)
+// - hasta CHILD_LOCALITY_LEVEL_ABOVE_SCALE: UNA burbuja por localidad
+// - entre ese valor y CHILD_SEPARATE_AT_SCALE: grupos por cercanía cada vez más chicos (dentro de la localidad)
+// - desde CHILD_SEPARATE_AT_SCALE: todos los puntos separados
+const CHILD_SHOW_AT_SCALE = LOCALITY_SEPARATE_AT_SCALE;
+const CHILD_LOCALITY_LEVEL_ABOVE_SCALE = 170000;
+const CHILD_SEPARATE_AT_SCALE = 2500;
+
+/**
+ * Agrupa índices de puntos por cercanía en pantalla SIN mezclar particiones.
+ * Recorre `order` por prioridad: cada punto libre absorbe a los vecinos libres de su misma
+ * partición que estén a menos de `distancePx` píxeles. Devuelve listas de índices.
+ *
+ * @param {ArrayLike<number>} order índices a agrupar, en orden de prioridad
+ * @param {(i: number) => number} getX
+ * @param {(i: number) => number} getY
+ * @param {(i: number) => number | string} getPart
+ * @param {number} resolution metros por píxel
+ * @param {number} distancePx
+ */
+export function clusterByPartition(order, getX, getY, getPart, resolution, distancePx) {
+  const cell = distancePx * resolution;
+  const maxDist2 = cell * cell;
+  const grid = new Map();
+  for (let k = 0; k < order.length; k++) {
+    const i = order[k];
+    const key = `${getPart(i)}|${Math.floor(getX(i) / cell)}|${Math.floor(getY(i) / cell)}`;
+    const bucket = grid.get(key);
+    if (bucket) bucket.push(i);
+    else grid.set(key, [i]);
+  }
+
+  const used = new Set();
+  const clusters = [];
+  for (let k = 0; k < order.length; k++) {
+    const i = order[k];
+    if (used.has(i)) continue;
+    used.add(i);
+    const part = getPart(i);
+    const sx = getX(i);
+    const sy = getY(i);
+    const cx = Math.floor(sx / cell);
+    const cy = Math.floor(sy / cell);
+    const members = [i];
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const bucket = grid.get(`${part}|${cx + dx}|${cy + dy}`);
+        if (!bucket) continue;
+        for (const j of bucket) {
+          if (used.has(j)) continue;
+          const ddx = getX(j) - sx;
+          const ddy = getY(j) - sy;
+          if (ddx * ddx + ddy * ddy <= maxDist2) {
+            used.add(j);
+            members.push(j);
+          }
+        }
+      }
+    }
+    clusters.push(members);
+  }
+  return clusters;
+}
+
+/** Índice de grilla para encontrar la localidad más cercana a una coordenada (EPSG:3857). */
+export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
+  const grid = new Map();
+  for (let i = 0; i < xs.length; i++) {
+    const key = `${Math.floor(xs[i] / cellSize)}|${Math.floor(ys[i] / cellSize)}`;
+    const bucket = grid.get(key);
+    if (bucket) bucket.push(i);
+    else grid.set(key, [i]);
+  }
+  return function nearest(x, y) {
+    const cx = Math.floor(x / cellSize);
+    const cy = Math.floor(y / cellSize);
+    let best = -1;
+    let bestD2 = Infinity;
+    for (let r = 0; r <= 30; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const bucket = grid.get(`${cx + dx}|${cy + dy}`);
+          if (!bucket) continue;
+          for (const i of bucket) {
+            const d2 = (xs[i] - x) ** 2 + (ys[i] - y) ** 2;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              best = i;
+            }
+          }
+        }
+      }
+      if (best >= 0 && Math.sqrt(bestD2) <= r * cellSize) break;
+    }
+    return best;
+  };
+}
+
         /**
-         * Gestor de agrupación provincial + detalle individual para capas puntuales:
-         * - En vistas generales (zoom < 6.4): muestra 1 elemento agrupado por provincia en el centro visual
-         *   de cada provincia con la cantidad exacta de elementos de esa capa en esa provincia.
-         * - Al acercarse (zoom >= 6.4) o hacer clic sobre una provincia: muestra todos los puntos individuales en detalle.
+         * Gestor de agrupación jerárquica para capas puntuales:
+         * - Localidades: grupos por cercanía que nunca mezclan provincias distintas.
+         * - Demás capas de puntos: cada elemento se agrupa solo con los de su misma localidad (la más
+         *   cercana) y recién se muestra cuando esa localidad aparece separada (no agrupada).
+         * - Puntos de interés (capa editable): siempre individuales.
+         * - Clic sobre un grupo: acerca hasta separar sus elementos.
          *
          * @param {import('ol/Map').default} map
          * @param {{ onLoadStart?: () => void, onLoadEnd?: () => void, onFallbackChange?: () => void, getMode?: () => string, isPanelOpen?: () => boolean }} [hooks]
@@ -171,6 +287,7 @@ function getContrastingTextColor(hex) {
            * }>}
            */
           const entries = new Map();
+
 
           let rafPending = false;
 
@@ -299,7 +416,7 @@ function getContrastingTextColor(hex) {
           }
 
           async function ensureLayerLoaded(entry, forceBust = false) {
-            if (entry.coords && entry.provinceSummary && !forceBust) return;
+            if (entry.coords && !forceBust) return;
             if (entry.loadingPromise) return entry.loadingPromise;
 
             if (hooks.onLoadStart) hooks.onLoadStart();
@@ -332,9 +449,7 @@ function getContrastingTextColor(hex) {
                       });
 
                   const [provSummary, ptsData] = await Promise.all([provPromise, ptsPromise]);
-                  if (!provSummary) {
-                    throw new Error('No se pudo obtener el resumen provincial de PostGIS.');
-                  }
+                  // El resumen provincial es opcional: el agrupamiento se calcula en el navegador
 
                   entry.provinceSummary = provSummary;
                   entry.coords = ptsData.coords;
@@ -507,114 +622,344 @@ function getContrastingTextColor(hex) {
                 return newEntry;
               }
 
-                function getLayerUnclusterZoom(entry) {
-                  const totalPts = entry.coords ? entry.coords.length >>> 1 : 0;
-                  return totalPts > 30000 ? DETAIL_UNCLUSTER_ZOOM + 0.8 : DETAIL_UNCLUSTER_ZOOM;
-                }
+  // --- Localidades con su provincia (base de la jerarquía de agrupamiento) ---
+  /** @type {{xs: Float64Array, ys: Float64Array, prov: Int32Array, nearest: (x: number, y: number) => number} | null} */
+  let localities = null;
+  let localitiesPromise = null;
 
-                function refreshAllVisibleLayers() {
-                  rafPending = false;
-                  const size = map.getSize();
-                  const resolution = view.getResolution();
-                  const zoom = view.getZoom();
-                  if (!size || !resolution || !Number.isFinite(zoom)) return;
+  function ensureLocalities() {
+    if (localities) return Promise.resolve(localities);
+    if (!localitiesPromise) {
+      const params = new URLSearchParams({
+        service: 'WFS',
+        version: '1.1.0',
+        request: 'GetFeature',
+        typeName: `${GEOSERVER_CONFIG.workspace}:${LOCALITY_LAYER_ID}`,
+        propertyName: 'provincia,canthab,geom',
+        outputFormat: 'application/json',
+        srsName: 'EPSG:3857',
+      });
+      localitiesPromise = fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((geojson) => {
+          const rows = (geojson.features || [])
+            .filter((f) => f?.geometry?.type === 'Point')
+            .map((f) => ({
+              x: f.geometry.coordinates[0],
+              y: f.geometry.coordinates[1],
+              provincia: f.properties?.provincia || 'Sin provincia',
+              canthab: Number(f.properties?.canthab) || 0,
+            }))
+            // Las localidades más pobladas actúan como centro de cada grupo
+            .sort((a, b) => b.canthab - a.canthab);
+          const provIds = new Map();
+          const xs = new Float64Array(rows.length);
+          const ys = new Float64Array(rows.length);
+          const prov = new Int32Array(rows.length);
+          rows.forEach((r, i) => {
+            xs[i] = r.x;
+            ys[i] = r.y;
+            if (!provIds.has(r.provincia)) provIds.set(r.provincia, provIds.size);
+            prov[i] = provIds.get(r.provincia);
+          });
+          localities = {xs, ys, prov, nearest: buildNearestLocalityIndex(xs, ys)};
+          scheduleRefresh();
+          return localities;
+        })
+        .catch((err) => {
+          console.warn('No se pudieron cargar las localidades para el agrupamiento:', err);
+          localitiesPromise = null;
+          throw err;
+        });
+    }
+    return localitiesPromise;
+  }
 
-                  const viewExtent = view.calculateExtent(size);
+  /** Localidad más cercana de cada punto de la capa (se calcula una vez por carga de datos). */
+  function getLocalityIndexForEntry(entry) {
+    if (entry.localityIdx && entry.localityIdxFor === entry.coords) return entry.localityIdx;
+    const total = entry.coords.length >>> 1;
+    const idx = new Int32Array(total);
+    for (let i = 0; i < total; i++) {
+      idx[i] = localities.nearest(entry.coords[i * 2], entry.coords[i * 2 + 1]);
+    }
+    entry.localityIdx = idx;
+    entry.localityIdxFor = entry.coords;
+    return idx;
+  }
 
-                  const activeEntries = [];
-                  for (const entry of entries.values()) {
-                      if (entry.visible && !entry.failed && entry.coords && entry.provinceSummary) {
-                        activeEntries.push(entry);
-                      }
-                    }
+  function buildClusterFeatures(entry, clusters, getX, getY) {
+    const features = [];
+    for (const members of clusters) {
+      if (members.length === 1) {
+        const i = members[0];
+        const feat = new Feature(new Point([getX(i), getY(i)]));
+        feat.set('isProvinceBadge', false, true);
+        features.push(feat);
+        continue;
+      }
+      let sx = 0;
+      let sy = 0;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const i of members) {
+        const x = getX(i);
+        const y = getY(i);
+        sx += x;
+        sy += y;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+      const feat = new Feature(new Point([sx / members.length, sy / members.length]));
+      // Se reutiliza el estilo de "badge" existente para dibujar los grupos
+      feat.set('isProvinceBadge', true, true);
+      feat.set('clusterCount', members.length, true);
+      feat.set('provinceExtent', [minX, minY, maxX, maxY], true);
+      feat.set('layerId', entry.id, true);
+      features.push(feat);
+    }
+    return features;
+  }
 
-                    if (activeEntries.length === 0) return;
+  /**
+   * Una burbuja por provincia con el total de localidades, ubicada en el centro visual de la provincia
+   * (resumen calculado en PostGIS por /api/layer-province-counts; si no está, el centroide de sus
+   * localidades). Las burbujas que se superponen (ej. CABA y Buenos Aires) se separan levemente.
+   */
+  function buildProvinceBadges(entry, resolution) {
+    let badges;
+    if (Array.isArray(entry.provinceSummary) && entry.provinceSummary.length) {
+      badges = entry.provinceSummary.map((p) => ({
+        x: p.x,
+        y: p.y,
+        count: p.count,
+        extent: p.extent,
+      }));
+    } else {
+      const byProv = new Map();
+      for (let i = 0; i < localities.xs.length; i++) {
+        const x = localities.xs[i];
+        const y = localities.ys[i];
+        let acc = byProv.get(localities.prov[i]);
+        if (!acc) {
+          acc = {sx: 0, sy: 0, count: 0, extent: [Infinity, Infinity, -Infinity, -Infinity]};
+          byProv.set(localities.prov[i], acc);
+        }
+        acc.sx += x;
+        acc.sy += y;
+        acc.count += 1;
+        acc.extent = [
+          Math.min(acc.extent[0], x),
+          Math.min(acc.extent[1], y),
+          Math.max(acc.extent[2], x),
+          Math.max(acc.extent[3], y),
+        ];
+      }
+      badges = [...byProv.values()].map((a) => ({
+        x: a.sx / a.count,
+        y: a.sy / a.count,
+        count: a.count,
+        extent: a.extent,
+      }));
+    }
 
-                    /** @type {Array<{entry: any, badges: Array<{x: number, y: number, count: number, provincia: string, extent: number[], radiusPx: number}>} >} */
-                    const badgeLayers = [];
+    // Separar suavemente las burbujas que se pisan
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < badges.length; i++) {
+        for (let j = i + 1; j < badges.length; j++) {
+          const a = badges[i];
+          const b = badges[j];
+          const minSep = (getBadgeRadius(a.count) + getBadgeRadius(b.count) + 8) * 0.92 * resolution;
+          let dx = b.x - a.x;
+          let dy = b.y - a.y;
+          let dist = Math.hypot(dx, dy);
+          if (dist >= minSep) continue;
+          if (dist < 1e-3) {
+            dx = 1;
+            dy = 0;
+            dist = 1;
+          }
+          const push = ((minSep - dist) * 0.5) / dist;
+          a.x -= dx * push;
+          a.y -= dy * push;
+          b.x += dx * push;
+          b.y += dy * push;
+        }
+      }
+    }
 
-                      for (const entry of activeEntries) {
-                        const unclusterZoom = getLayerUnclusterZoom(entry);
+    return badges.map((b) => {
+      const feat = new Feature(new Point([b.x, b.y]));
+      feat.set('isProvinceBadge', true, true);
+      feat.set('clusterCount', b.count, true);
+      feat.set('provinceExtent', b.extent, true);
+      feat.set('layerId', entry.id, true);
+      return feat;
+    });
+  }
 
-                        if (zoom >= unclusterZoom) {
-                          // Vista cercana: mostrar todos los elementos individuales en sus coordenadas exactas
-                          const pointFeatures = extractIndividualViewportPoints(
-                            entry.coords,
-                            entry.pointColors,
-                            viewExtent,
-                            resolution
-                          );
-                          entry.source.clear(true);
-                          entry.source.addFeatures(pointFeatures);
-                          entry.source.changed();
-                        } else {
-                          // Vista general: 1 elemento agrupado por provincia con el total provincial exacto
-                          const badges = entry.provinceSummary.map((p) => ({
-                            x: p.x,
-                            y: p.y,
-                            count: p.count,
-                            provincia: p.provincia,
-                            extent: p.extent,
-                            radiusPx: getBadgeRadius(p.count) + 4,
-                          }));
-                          badgeLayers.push({ entry, badges });
-                        }
-                      }
+  /**
+   * Recalcula los grupos de todas las capas puntuales visibles:
+   * 1) Localidades agrupadas por cercanía sin mezclar provincias.
+   * 2) Demás capas: cada punto pertenece a su localidad más cercana; solo se muestran los puntos cuya
+   *    localidad está separada (no agrupada) y se agrupan únicamente con puntos de la misma localidad.
+   * 3) Puntos de interés (capa editable): siempre individuales, con su color por categoría.
+   */
+  function refreshAllVisibleLayers() {
+    rafPending = false;
+    const size = map.getSize();
+    const resolution = view.getResolution();
+    if (!size || !resolution) return;
 
-                        if (badgeLayers.length === 0) return;
+    const activeEntries = [];
+    for (const entry of entries.values()) {
+      if (entry.visible && !entry.failed && entry.coords) {
+        activeEntries.push(entry);
+      }
+    }
+    if (activeEntries.length === 0) return;
 
-                        // Separar suavemente badges si hay varias capas activas en la misma provincia o jurisdicciones pegadas (ej. CABA/PBA a zoom muy lejano)
-                        const allBadges = [];
-                        badgeLayers.forEach(({ badges }, layerIdx) => {
-                          for (const b of badges) {
-                            allBadges.push({ b, layerIdx });
-                          }
-                        });
+    if (!localities) {
+      ensureLocalities().catch(() => {});
+      return;
+    }
 
-                                if (allBadges.length > 1) {
-                                  for (let pass = 0; pass < 3; pass++) {
-                                    for (let i = 0; i < allBadges.length; i++) {
-                                      for (let j = i + 1; j < allBadges.length; j++) {
-                                        const a = allBadges[i];
-                                        const b = allBadges[j];
-                                        const minSepMap = (a.b.radiusPx + b.b.radiusPx) * 0.92 * resolution;
-                                        let dx = b.b.x - a.b.x;
-                                        let dy = b.b.y - a.b.y;
-                                        let dist = Math.hypot(dx, dy);
-                                        if (dist >= minSepMap) continue;
+    const rawExtent = view.calculateExtent(size);
+    const pad = resolution * 64;
+    const minX = rawExtent[0] - pad;
+    const minY = rawExtent[1] - pad;
+    const maxX = rawExtent[2] + pad;
+    const maxY = rawExtent[3] + pad;
+    const inView = (x, y) => x >= minX && x <= maxX && y >= minY && y <= maxY;
 
-                                        if (dist < 1e-3) {
-                                          const angle = ((b.layerIdx - a.layerIdx) * Math.PI) / 3;
-                                          dx = Math.cos(angle);
-                                          dy = Math.sin(angle);
-                                          dist = 1;
-                                        }
-                                        const push = ((minSepMap - dist) * 0.5) / dist;
-                                        a.b.x -= dx * push;
-                                        a.b.y -= dy * push;
-                                        b.b.x += dx * push;
-                                        b.b.y += dy * push;
-                                      }
-                                    }
-                                  }
-                                }
+    // 1) Localidades: se calcula siempre, porque define qué elementos de las demás capas se muestran.
+    //    Con el zoom alejado se resumen en una burbuja por provincia (y ningún edificio se muestra);
+    //    al acercarse se dividen por cercanía, siempre dentro de su provincia.
+    const scale = getMapScaleDenominator(map) ?? Infinity;
+    const provinceLevel = scale > PROVINCE_LEVEL_ABOVE_SCALE;
+    const locX = (i) => localities.xs[i];
+    const locY = (i) => localities.ys[i];
+    const standaloneLocality = new Uint8Array(localities.xs.length);
+    let locClusters = [];
+    if (!provinceLevel && scale > LOCALITY_SEPARATE_AT_SCALE) {
+      const locOrder = new Int32Array(localities.xs.length).map((_, i) => i);
+      locClusters = clusterByPartition(
+        locOrder,
+        locX,
+        locY,
+        (i) => localities.prov[i],
+        resolution,
+        LOCALITY_CLUSTER_PX
+      );
+      for (const members of locClusters) {
+        if (members.length === 1) standaloneLocality[members[0]] = 1;
+      }
+    } else if (!provinceLevel) {
+      // Detalle: todas las localidades separadas
+      for (let i = 0; i < localities.xs.length; i++) {
+        locClusters.push([i]);
+        standaloneLocality[i] = 1;
+      }
+    }
 
-                                    for (const { entry, badges } of badgeLayers) {
-                                      const features = badges.map((b) => {
-                                        const feat = new Feature(new Point([b.x, b.y]));
-                                        feat.set('isProvinceBadge', true, true);
-                                        feat.set('clusterCount', b.count, true);
-                                        feat.set('provincia', b.provincia, true);
-                                        feat.set('provinceExtent', b.extent, true);
-                                        feat.set('layerId', entry.id, true);
-        feat.set('unclusterZoom', getLayerUnclusterZoom(entry), true);
-                                      return feat;
-                                    });
-                    entry.source.clear(true);
-                    entry.source.addFeatures(features);
-                    entry.source.changed();
-                  }
-                }
+    const childEntries = [];
+    for (const entry of activeEntries) {
+      let features;
+
+      if (entry.id === GEOSERVER_CONFIG.editableLayer) {
+        features = extractIndividualViewportPoints(entry.coords, entry.pointColors, rawExtent, resolution);
+      } else if (entry.id === LOCALITY_LAYER_ID) {
+        if (provinceLevel) {
+          features = buildProvinceBadges(entry, resolution);
+        } else {
+          const visibleClusters = locClusters.filter((members) => {
+            const i = members[0];
+            return inView(localities.xs[i], localities.ys[i]);
+          });
+          features = buildClusterFeatures(entry, visibleClusters, locX, locY);
+        }
+      } else {
+        // Las demás capas de puntos se agrupan todas juntas más abajo
+        childEntries.push(entry);
+        continue;
+      }
+
+      entry.source.clear(true);
+      entry.source.addFeatures(features);
+      entry.source.changed();
+    }
+
+    // 2) Demás capas de puntos (edificios, escuelas, puentes...): cada capa se agrupa POR SEPARADO
+    //    (nunca se mezclan tipos) y siempre dentro de su localidad (la más cercana).
+    //    Para que las burbujas de distintas capas en un mismo lugar no se encimen, cada capa ocupa
+    //    una posición fija en un círculo alrededor del centro del grupo.
+    const sortedChildren = [...childEntries].sort((a, b) => a.zIndex - b.zIndex || a.id.localeCompare(b.id));
+    sortedChildren.forEach((entry, slot) => {
+      let features = [];
+      if (scale <= CHILD_SHOW_AT_SCALE) {
+        const localityIdx = getLocalityIndexForEntry(entry);
+        const getX = (i) => entry.coords[i * 2];
+        const getY = (i) => entry.coords[i * 2 + 1];
+        const candidates = [];
+        const total = entry.coords.length >>> 1;
+        for (let i = 0; i < total; i++) {
+          const loc = localityIdx[i];
+          if (loc >= 0 && standaloneLocality[loc] && inView(getX(i), getY(i))) {
+            candidates.push(i);
+          }
+        }
+
+        let clusters;
+        if (scale <= CHILD_SEPARATE_AT_SCALE) {
+          // Detalle: todos los puntos separados
+          clusters = candidates.map((i) => [i]);
+        } else if (scale > CHILD_LOCALITY_LEVEL_ABOVE_SCALE) {
+          // Agrupación más grande: una burbuja por localidad (de esta capa)
+          const byLocality = new Map();
+          for (const i of candidates) {
+            const group = byLocality.get(localityIdx[i]);
+            if (group) group.push(i);
+            else byLocality.set(localityIdx[i], [i]);
+          }
+          clusters = [...byLocality.values()];
+        } else {
+          // Grupos por cercanía cada vez más chicos, sin mezclar localidades
+          clusters = clusterByPartition(candidates, getX, getY, (i) => localityIdx[i], resolution, CHILD_CLUSTER_PX);
+        }
+        features = buildClusterFeatures(entry, clusters, getX, getY);
+
+        if (sortedChildren.length > 1) {
+          const [ox, oy] = layerSlotOffset(slot, sortedChildren.length, resolution);
+          for (const feat of features) {
+            if (feat.get('isProvinceBadge')) feat.getGeometry().translate(ox, oy);
+          }
+        }
+      }
+      entry.source.clear(true);
+      entry.source.addFeatures(features);
+      entry.source.changed();
+    });
+  }
+
+  /**
+   * Desplazamiento (en metros del mapa) de las burbujas de una capa según su posición entre las capas
+   * activas: hasta 8 capas en un primer anillo y las siguientes en anillos más grandes.
+   */
+  function layerSlotOffset(slot, totalSlots, resolution) {
+    const perRing = 8;
+    const ring = Math.floor(slot / perRing);
+    const inRing = Math.min(perRing, totalSlots - ring * perRing);
+    const angle = ((slot % perRing) / inRing) * 2 * Math.PI - Math.PI / 2;
+    const radiusPx = 26 + ring * 24;
+    return [Math.cos(angle) * radiusPx * resolution, Math.sin(angle) * radiusPx * resolution];
+  }
 
                 function scheduleRefresh() {
                   if (rafPending) return;
@@ -656,55 +1001,53 @@ function getContrastingTextColor(hex) {
                   targetEl.style.cursor = overBadge ? 'pointer' : '';
                 });
 
-                map.on('singleclick', (event) => {
-                  if (hooks.getMode && hooks.getMode() !== 'pan') return;
+  // Clic sobre un grupo (en modo Paneo): acercar hasta que sus elementos se separen
+  map.on('singleclick', (event) => {
+    if (hooks.getMode && hooks.getMode() !== 'pan') return;
 
-                  let clickedBadge = null;
-                  map.forEachFeatureAtPixel(
-                    event.pixel,
-                    (feature) => {
-                        if (feature.get('isProvinceBadge')) {
-                          clickedBadge = feature;
-                          return true;
-                        }
-                        return false;
-                      },
-                      {
-                        layerFilter: (l) => Boolean(l.get('isPointClusterLayer')),
-                          hitTolerance: 4,
+    let clickedBadge = null;
+    map.forEachFeatureAtPixel(
+      event.pixel,
+      (feature) => {
+        if (feature.get('isProvinceBadge')) {
+          clickedBadge = feature;
+          return true;
+        }
+        return false;
+      },
+      {
+        layerFilter: (l) => Boolean(l.get('isPointClusterLayer')),
+        hitTolerance: 4,
       }
     );
+    if (!clickedBadge) return;
 
-                  if (!clickedBadge) return;
+    const extent = clickedBadge.get('provinceExtent');
+    const center = clickedBadge.getGeometry().getCoordinates();
+    const currentZoom = view.getZoom() || 0;
+    const sizeMap = Array.isArray(extent) ? Math.max(extent[2] - extent[0], extent[3] - extent[1]) : 0;
 
-                  const provinceExtent = clickedBadge.get('provinceExtent');
-                  const targetDetailZoom = (clickedBadge.get('unclusterZoom') || DETAIL_UNCLUSTER_ZOOM) + 0.3;
-                  const leftPad = hooks.isPanelOpen && hooks.isPanelOpen() ? 370 : 80;
-
-                      if(Array.isArray(provinceExtent) && provinceExtent.length === 4) {
-                      const size = map.getSize() || [1280, 720];
-                      const fitRes = view.getResolutionForExtent(provinceExtent, [
-                        size[0] - leftPad - 80,
-                        size[1] - 160,
-                      ]);
-                      const fitZoom = view.getZoomForResolution(fitRes) || targetDetailZoom;
-                      const finalZoom = Math.max(targetDetailZoom, Math.min(10, fitZoom));
-                      const cx = (provinceExtent[0] + provinceExtent[2]) * 0.5;
-                      const cy = (provinceExtent[1] + provinceExtent[3]) * 0.5;
-
-                      view.animate({
-                        center: [cx, cy],
-                        zoom: finalZoom,
-                        duration: 450,
-                      });
-                    } else {
-                      view.animate({
-                        center: clickedBadge.getGeometry().getCoordinates(),
-                        zoom: targetDetailZoom,
-                        duration: 450,
-                      });
-                    }
-                  });
+    if (!sizeMap || sizeMap < view.getResolution() * 4) {
+      view.animate({center, zoom: currentZoom + 2, duration: 450});
+      return;
+    }
+    const leftPad = hooks.isPanelOpen && hooks.isPanelOpen() ? 370 : 80;
+    const mapSize = map.getSize() || [1280, 720];
+    const fitRes = view.getResolutionForExtent(
+      [extent[0] - sizeMap * 0.1, extent[1] - sizeMap * 0.1, extent[2] + sizeMap * 0.1, extent[3] + sizeMap * 0.1],
+      [Math.max(200, mapSize[0] - leftPad - 80), Math.max(200, mapSize[1] - 160)]
+    );
+    // Siempre al menos un paso más de zoom; desde el resumen provincial, directo al nivel de división
+    // Desde el resumen provincial, saltar al menos 1,5 niveles para que la burbuja se divida
+    const atProvinceLevel = (getMapScaleDenominator(map) ?? 0) > PROVINCE_LEVEL_ABOVE_SCALE;
+    const minZoom = currentZoom + (atProvinceLevel ? 1.5 : 1);
+    const targetZoom = Math.min(16, Math.max(view.getZoomForResolution(fitRes) || 0, minZoom));
+    view.animate({
+      center: [(extent[0] + extent[2]) / 2, (extent[1] + extent[3]) / 2],
+      zoom: targetZoom,
+      duration: 450,
+    });
+  });
 
                 return {
                   shouldClusterLayer(layerId) {

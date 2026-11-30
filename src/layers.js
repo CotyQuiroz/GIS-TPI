@@ -6,7 +6,7 @@ import WMSCapabilities from 'ol/format/WMSCapabilities';
 import {transformExtent} from 'ol/proj';
 
 import {GEOSERVER_CONFIG} from './config.js';
-import {LAYER_CATEGORIES, getLayerMetadata} from './layerCatalog.js';
+import {LAYER_CATEGORIES, getLayerMetadata, getZoomFilter} from './layerCatalog.js';
 import {createCleanOsmLayer} from './cleanOsmLayer.js';
 import {createPointClusterManager} from './pointCluster.js';
 
@@ -92,6 +92,10 @@ export function setupLayers(map, navController = null) {
     properties: {id: 'wms-composite'},
   });
   map.addLayer(compositeWmsLayer);
+
+  // Al cambiar el zoom se recalculan los filtros de visibilidad progresiva de las rutas
+  // (solo se pide una imagen nueva si el filtro efectivamente cambió)
+  map.on('moveend', () => syncWmsRendering(false));
 
   // --- Referencias al DOM ---
   const layersShell = document.getElementById('layers-shell');
@@ -184,6 +188,7 @@ export function setupLayers(map, navController = null) {
 
     const listedLayers = getListedLayers();
     pointClusterManager.syncLayers(listedLayers, forceBust);
+    const zoom = map.getView().getZoom() ?? 0;
 
     // Excluir del renderizado WMS las capas puntuales gestionadas por el motor de clustering
     const wmsActiveListed = listedLayers.filter(
@@ -205,8 +210,13 @@ export function setupLayers(map, navController = null) {
         const solo = ensureSoloLayer(item);
         solo.setOpacity(item.opacity);
         solo.setVisible(true);
-        if (forceBust) {
-          solo.getSource().updateParams({_t: cacheBustToken});
+        const soloFilter = getZoomFilter(item.id, zoom) || undefined;
+        if (forceBust || soloFilter !== item.lastSoloFilter) {
+          solo.getSource().updateParams({
+            CQL_FILTER: soloFilter,
+            ...(forceBust ? {_t: cacheBustToken} : {}),
+          });
+          item.lastSoloFilter = soloFilter;
         }
       } else if (item.soloLayer) {
         item.soloLayer.setVisible(false);
@@ -219,13 +229,17 @@ export function setupLayers(map, navController = null) {
       lastCompositeParam = '';
     } else {
       const joinedNames = opaqueItems.map((item) => item.qualifiedName).join(',');
-      if (joinedNames !== lastCompositeParam || forceBust) {
-        const nextParams = {LAYERS: joinedNames};
+      // Un filtro CQL por capa (en el mismo orden que LAYERS) para la visibilidad progresiva de rutas
+      const filters = opaqueItems.map((item) => getZoomFilter(item.id, zoom) || 'INCLUDE');
+      const cqlFilter = filters.some((f) => f !== 'INCLUDE') ? filters.join(';') : undefined;
+      const compositeKey = `${joinedNames}|${cqlFilter || ''}`;
+      if (compositeKey !== lastCompositeParam || forceBust) {
+        const nextParams = {LAYERS: joinedNames, CQL_FILTER: cqlFilter};
         if (cacheBustToken) {
           nextParams._t = cacheBustToken;
         }
         compositeSource.updateParams(nextParams);
-        lastCompositeParam = joinedNames;
+        lastCompositeParam = compositeKey;
       }
       compositeWmsLayer.setVisible(true);
     }

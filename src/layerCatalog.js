@@ -118,6 +118,31 @@ const LAYER_META = {
   },
 };
 
+/**
+ * Visibilidad progresiva de las rutas según el zoom (no se agrupan, se van sumando categorías):
+ * con zoom alejado solo las principales; al acercarse aparecen las provinciales y luego las vecinales.
+ * Cada nivel aplica el filtro CQL mientras el zoom sea menor que `belowZoom`.
+ */
+const ZOOM_FILTERS = {
+  red_vial: [
+    {belowZoom: 7.5, cql: "administra IN ('Nacional','Internacional')"},
+    {belowZoom: 10, cql: "administra IN ('Nacional','Internacional','Provincial')"},
+  ],
+  vias_secundarias: [{belowZoom: 11, cql: 'EXCLUDE'}],
+};
+
+/**
+ * Filtro CQL a aplicar a una capa en el zoom actual, o null si se muestra completa.
+ * @param {string} layerId
+ * @param {number} zoom
+ */
+export function getZoomFilter(layerId, zoom) {
+  const tiers = ZOOM_FILTERS[layerId];
+  if (!tiers) return null;
+  const tier = tiers.find((t) => zoom < t.belowZoom);
+  return tier ? tier.cql : null;
+}
+
 function prettifyName(name) {
   const clean = name.replace(/^.*:/, '').replace(/_/g, ' ').trim();
   if (!clean) return name;
