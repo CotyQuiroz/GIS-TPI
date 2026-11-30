@@ -1,6 +1,5 @@
 import TileLayer from 'ol/layer/Tile';
 import ImageLayer from 'ol/layer/Image';
-import OSM from 'ol/source/OSM';
 import XYZ from 'ol/source/XYZ';
 import ImageWMS from 'ol/source/ImageWMS';
 import WMSCapabilities from 'ol/format/WMSCapabilities';
@@ -8,10 +7,12 @@ import {transformExtent} from 'ol/proj';
 
 import {GEOSERVER_CONFIG} from './config.js';
 import {LAYER_CATEGORIES, getLayerMetadata} from './layerCatalog.js';
+import {createCleanOsmLayer} from './cleanOsmLayer.js';
 
 /**
  * Configura el gestor de capas base + renderizado optimizado de capas WMS desde GeoServer (PostGIS):
- * - Capas base con `preload: Infinity` y caché ampliada para eliminar cuadros grises al hacer zoom
+ * - Capa base OSM limpia en VectorTile (solo costas, cuerpos de agua y contornos sin nombres ni etiquetas),
+ *   Satélite (Esri World Imagery) y modo Ninguno (lienzo limpio mostrando únicamente las capas de GeoServer)
  * - Motor compuesto `ImageWMS` (`image/png8`, `ratio: 1`): fusiona todas las capas activas al 100% de opacidad
  *   en UNA SOLA petición HTTP a GeoServer (evitando el cuello de botella de cientos de teselas sueltas y huecos rotos),
  *   y desacopla automáticamente cualquier capa a la que se le ajuste una opacidad personalizada (< 100%)
@@ -20,16 +21,14 @@ import {LAYER_CATEGORIES, getLayerMetadata} from './layerCatalog.js';
  * @param {import('ol/Map').default} map
  */
 export function setupLayers(map) {
-  // --- Capas base (preload: Infinity mantiene teselas padre escaladas mientras cargan las nuevas) ---
+  const mapTargetEl = map.getTargetElement();
+
+  // --- Capas base ---
   const basemaps = {
-    osm: new TileLayer({
-      preload: Infinity,
-      source: new OSM({
-        cacheSize: 512,
-      }),
+    osm: createCleanOsmLayer({
       visible: true,
       zIndex: 0,
-      properties: {id: 'basemap-osm', isBasemap: true},
+      id: 'basemap-osm',
     }),
     satellite: new TileLayer({
       preload: Infinity,
@@ -43,24 +42,10 @@ export function setupLayers(map) {
       zIndex: 0,
       properties: {id: 'basemap-satellite', isBasemap: true},
     }),
-    plain: new TileLayer({
-      preload: Infinity,
-      className: 'ol-layer basemap-plain-layer',
-      source: new XYZ({
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}',
-        attributions: 'Tiles &copy; Esri &mdash; USGS, NOAA',
-        maxZoom: 13,
-        cacheSize: 512,
-      }),
-      visible: false,
-      zIndex: 0,
-      properties: {id: 'basemap-plain', isBasemap: true},
-    }),
   };
 
   map.addLayer(basemaps.osm);
   map.addLayer(basemaps.satellite);
-  map.addLayer(basemaps.plain);
 
   // --- Indicador sutil de carga de imágenes WMS ---
   const loadingBarEl = document.getElementById('map-loading-bar');
@@ -248,7 +233,9 @@ export function setupLayers(map) {
   function setBasemap(key) {
     basemaps.osm.setVisible(key === 'osm');
     basemaps.satellite.setVisible(key === 'satellite');
-    basemaps.plain.setVisible(key === 'plain');
+    if (mapTargetEl) {
+      mapTargetEl.classList.toggle('is-basemap-none', key === 'none');
+    }
     basemapButtons.forEach((btn) => {
       const active = btn.dataset.basemap === key;
       btn.classList.toggle('is-active', active);

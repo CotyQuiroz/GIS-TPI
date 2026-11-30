@@ -1,10 +1,9 @@
 import {fromLonLat, toLonLat} from 'ol/proj';
-import TileLayer from 'ol/layer/Tile';
-import OSM from 'ol/source/OSM';
 import {ScaleLine, OverviewMap} from 'ol/control';
 import {DragPan, DragZoom, DoubleClickZoom} from 'ol/interaction';
 import {always} from 'ol/events/condition';
 import {INITIAL_VIEW} from './config.js';
+import {createCleanOsmLayer} from './cleanOsmLayer.js';
 
 /**
  * Configura todas las herramientas e indicadores de navegación del mapa:
@@ -73,8 +72,9 @@ export function setupNavigation(map) {
     className: 'ol-overviewmap custom-overviewmap',
     target: overviewMapTarget || undefined,
     layers: [
-      new TileLayer({
-        source: new OSM(),
+      createCleanOsmLayer({
+        visible: true,
+        id: 'overview-osm-clean',
       }),
     ],
     collapsed: false,

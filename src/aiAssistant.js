@@ -9,6 +9,37 @@ import {GEOSERVER_CONFIG} from './config.js';
 import {ALLOWED_LAYERS, translateQueryToSpatialPlan} from '../aiQuery.js';
 import {animatePanel} from './panelMotion.js';
 
+const CATEGORY_COLORS = ['#e11d48', '#2563eb', '#16a34a', '#f59e0b', '#9333ea', '#0891b2', '#ea580c', '#db2777', '#65a30d', '#4f46e5'];
+const categoryColorMap = new Map();
+const categoryStyleCache = new Map();
+
+function colorForCategory(name) {
+  const key = name ? String(name) : '__default';
+  if (!categoryColorMap.has(key)) {
+    categoryColorMap.set(key, CATEGORY_COLORS[categoryColorMap.size % CATEGORY_COLORS.length]);
+  }
+  return categoryColorMap.get(key);
+}
+
+function hexToRgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+}
+
+function getCategoryStyles(name) {
+  const color = colorForCategory(name);
+  if (!categoryStyleCache.has(color)) {
+    categoryStyleCache.set(color, [
+      new Style({stroke: new Stroke({color: 'rgba(255,255,255,0.95)', width: 7, lineCap: 'round', lineJoin: 'round'})}),
+      new Style({
+        fill: new Fill({color: hexToRgba(color, 0.25)}),
+        stroke: new Stroke({color, width: 3.8, lineCap: 'round', lineJoin: 'round'}),
+        image: new CircleStyle({radius: 7.5, fill: new Fill({color}), stroke: new Stroke({color: '#ffffff', width: 2.6})}),
+      }),
+    ]);
+  }
+  return categoryStyleCache.get(color);
+}
 const MAX_AI_WFS_FEATURES = 600;
 
 const HEAVY_WMS_ONLY_WHEN_INCLUDE = new Set([
@@ -93,32 +124,7 @@ export function setupAIAssistant(map, layerManager, navController) {
   const aiHighlightLayer = new VectorLayer({
     source: aiHighlightSource,
     zIndex: 96,
-    style: [
-      new Style({
-        stroke: new Stroke({
-          color: 'rgba(255, 255, 255, 0.95)',
-          width: 7,
-          lineCap: 'round',
-          lineJoin: 'round',
-        }),
-      }),
-      new Style({
-        fill: new Fill({
-          color: 'rgba(14, 165, 233, 0.25)',
-        }),
-        stroke: new Stroke({
-          color: '#0284c7',
-          width: 3.8,
-          lineCap: 'round',
-          lineJoin: 'round',
-        }),
-        image: new CircleStyle({
-          radius: 7.5,
-          fill: new Fill({color: '#0284c7'}),
-          stroke: new Stroke({color: '#ffffff', width: 2.6}),
-        }),
-      }),
-    ],
+    style: (feature) => getCategoryStyles(feature.get('capa')),
   });
   map.addLayer(aiHighlightLayer);
 
@@ -221,11 +227,174 @@ export function setupAIAssistant(map, layerManager, navController) {
       .replace(/>/g, '&gt;');
   }
 
-  async function fetchSpatialSql(sql, contextSql = '') {
+  function prettifyMetricLabel(rawCol) {
+    const str = String(rawCol || '').trim();
+    if (!str) return 'Valor';
+    if (str.includes(' ') || /[A-ZÁÉÍÓÚÑ]/.test(str)) {
+      return escapeHtml(str);
+    }
+    const clean = str.replace(/_/g, ' ');
+    return escapeHtml(clean.charAt(0).toUpperCase() + clean.slice(1));
+  }
+
+  function formatMetricCell(colName, rawVal) {
+    if (rawVal === null || rawVal === undefined || String(rawVal).trim() === '') {
+      return {text: '—', isNum: false};
+    }
+    const trimmed = String(rawVal).trim();
+    const isNumeric =
+      (typeof rawVal === 'number' && Number.isFinite(rawVal)) ||
+      /^-?\d+(\.\d+)?$/.test(trimmed);
+
+    if (!isNumeric) {
+      return {text: escapeHtml(trimmed), isNum: false};
+    }
+
+    if (/^(id|gid|cod|nro_ruta|ruta|anio|año)\b/i.test(String(colName).trim())) {
+      return {text: escapeHtml(trimmed), isNum: true};
+    }
+
+    const num = Number(trimmed);
+    if (!Number.isFinite(num)) {
+      return {text: escapeHtml(trimmed), isNum: false};
+    }
+
+    const formatted = Number.isInteger(num)
+      ? num.toLocaleString('es-AR')
+      : num.toLocaleString('es-AR', {
+          minimumFractionDigits: 0,
+          maximumFractionDigits: 2,
+        });
+    return {text: escapeHtml(formatted), isNum: true};
+  }
+
+  function extractFallbackMetrics(rawFeatures) {
+    if (!Array.isArray(rawFeatures) || rawFeatures.length !== 1) return null;
+    const props = rawFeatures[0]?.properties;
+    if (!props || typeof props !== 'object') return null;
+
+    if (
+      props.descripcion !== undefined &&
+      props.descripcion !== null &&
+      /^-?\d+(\.\d+)?$/.test(String(props.descripcion).trim())
+    ) {
+      const label = props.nombre ? String(props.nombre).trim() : 'Total calculado';
+      return {
+        columns: [label],
+        rows: [{[label]: props.descripcion}],
+      };
+    }
+
+    const aggKeys = Object.keys(props).filter(
+      (k) =>
+        !/^(id|gid)$/i.test(k) &&
+        /(^total|^suma|^promedio|^avg_|^min_|^max_|^cant_|_total$|_km$|_km2$|_ha$)/i.test(k)
+    );
+    if (aggKeys.length > 0) {
+      const row = {};
+      for (const k of aggKeys) row[k] = props[k];
+      return {columns: aggKeys, rows: [row]};
+    }
+    return null;
+  }
+
+  function buildMetricsHtml(metrics, options = {}) {
+    if (
+      !metrics ||
+      !Array.isArray(metrics.columns) ||
+      metrics.columns.length === 0 ||
+      !Array.isArray(metrics.rows) ||
+      metrics.rows.length === 0
+    ) {
+      return '';
+    }
+
+    const cols = metrics.columns;
+    const rows = metrics.rows;
+
+    if (rows.length === 1 && !options.forceTable) {
+      const row = rows[0];
+      const items = cols.map((col) => ({
+        label: prettifyMetricLabel(col),
+        ...formatMetricCell(col, row[col]),
+      }));
+
+      const primaryIdx = Math.max(
+        0,
+        items.findIndex((it) => it.isNum)
+      );
+      const primary = items[primaryIdx];
+      const others = items.filter((_, idx) => idx !== primaryIdx);
+
+      const subgridHtml =
+        others.length > 0
+          ? `<div class="ai-kpi-subgrid">
+              ${others
+                .map(
+                  (it) => `
+                <div class="ai-kpi-stat">
+                  <span class="ai-kpi-stat-label">${it.label}</span>
+                  <span class="ai-kpi-stat-val">${it.text}</span>
+                </div>`
+                )
+                .join('')}
+            </div>`
+          : '';
+
+      return `
+        <div class="ai-kpi-card">
+          <div class="ai-kpi-hero">
+            <span class="ai-kpi-label">${primary.label}</span>
+            <span class="ai-kpi-value">${primary.text}</span>
+          </div>
+          ${subgridHtml}
+        </div>
+      `;
+    }
+
+    return `
+      <div class="ai-metrics-table-wrap">
+        <table class="ai-metrics-table">
+          <thead>
+            <tr>
+              ${cols
+                .map((col) => {
+                  const firstCell = formatMetricCell(col, rows[0]?.[col]);
+                  return `<th class="${firstCell.isNum ? 'is-num' : ''}">${prettifyMetricLabel(col)}</th>`;
+                })
+                .join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (r) => `
+              <tr>
+                ${cols
+                  .map((col) => {
+                    const cell = formatMetricCell(col, r[col]);
+                    return `<td class="${cell.isNum ? 'is-num' : ''}">${cell.text}</td>`;
+                  })
+                  .join('')}
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  async function fetchSpatialSql(
+    sql,
+    contextSql = '',
+    metricsSql = '',
+    detailsSql = ''
+  ) {
     const res = await fetch('/api/spatial-sql', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({sql, contextSql}),
+      body: JSON.stringify({sql, contextSql, metricsSql, detailsSql}),
     });
     const payload = await res.json();
     if (!res.ok) {
@@ -283,9 +452,19 @@ export function setupAIAssistant(map, layerManager, navController) {
   }
 
   function summarizeSampleNames(rawFeatures, maxNames = 6) {
+    if (!Array.isArray(rawFeatures) || rawFeatures.length === 0) return '';
+    const ordered =
+      rawFeatures[0]?.properties?.canthab !== undefined
+        ? [...rawFeatures].sort(
+            (a, b) =>
+              (Number(b?.properties?.canthab) || 0) -
+              (Number(a?.properties?.canthab) || 0)
+          )
+        : rawFeatures;
+
     const unique = [];
     const seen = new Set();
-    for (const f of rawFeatures || []) {
+    for (const f of ordered) {
       const name = pickFeatureName(f.properties);
       if (name && !seen.has(name.toLowerCase())) {
         seen.add(name.toLowerCase());
@@ -303,7 +482,12 @@ export function setupAIAssistant(map, layerManager, navController) {
     let sqlResult;
 
     try {
-      sqlResult = await fetchSpatialSql(activePlan.sql, activePlan.context_sql);
+      sqlResult = await fetchSpatialSql(
+        activePlan.sql,
+        activePlan.context_sql,
+        activePlan.metrics_sql,
+        activePlan.details_sql
+      );
     } catch (sqlErr) {
       const repairPrompt = `La consulta SQL anterior para "${originalQuestion}" falló en PostgreSQL con este error: "${sqlErr.message}". Corregí el SQL respetando las columnas reales del esquema y devolvé el JSON corregido.`;
       activePlan = await translateQueryToSpatialPlan(repairPrompt, [
@@ -311,23 +495,33 @@ export function setupAIAssistant(map, layerManager, navController) {
         {role: 'user', text: originalQuestion},
         {role: 'model', text: JSON.stringify(activePlan)},
       ]);
-      if (activePlan.mode !== 'spatial_sql' || !activePlan.sql) {
+      if (
+        activePlan.mode !== 'spatial_sql' ||
+        (!activePlan.sql && !activePlan.metrics_sql && !activePlan.details_sql)
+      ) {
         throw sqlErr;
       }
-      sqlResult = await fetchSpatialSql(activePlan.sql, activePlan.context_sql);
+      sqlResult = await fetchSpatialSql(
+        activePlan.sql,
+        activePlan.context_sql,
+        activePlan.metrics_sql,
+        activePlan.details_sql
+      );
     }
 
-    for (const rawId of activePlan.activate_layers || []) {
-      const shortId = String(rawId).replace(/^.*:/, '').trim();
-      if (HEAVY_WMS_ONLY_WHEN_INCLUDE.has(shortId)) continue;
-      const exists = layerManager.getLayers().find((l) => l.id === shortId);
-      if (exists) {
-        layerManager.setLayerVisible(shortId, true);
-      }
-    }
+    // Los resultados filtrados se dibujan solo como elementos resaltados: no se activan capas WMS completas.
 
     const mainGeojson = sqlResult.geojson || {features: [], totalFeatures: 0};
     const contextGeojson = sqlResult.contextGeojson;
+    const resolvedMetrics =
+      sqlResult.metrics?.rows?.length > 0
+        ? sqlResult.metrics
+        : extractFallbackMetrics(mainGeojson.features || []);
+    const resolvedDetails =
+      sqlResult.details?.rows?.length > 0 ? sqlResult.details : null;
+    const metricsHtml =
+      buildMetricsHtml(resolvedMetrics) +
+      buildMetricsHtml(resolvedDetails, {forceTable: true});
 
     const features = geojsonFormat.readFeatures(mainGeojson, {
       dataProjection: 'EPSG:4326',
@@ -364,15 +558,46 @@ export function setupAIAssistant(map, layerManager, navController) {
         ? mainGeojson.totalFeatures
         : features.length;
 
+    const sqlParts = [];
+    if (activePlan.metrics_sql) {
+      sqlParts.push(`-- Cálculo matemático (PostGIS):\n${activePlan.metrics_sql}`);
+    }
+    if (activePlan.details_sql) {
+      sqlParts.push(`-- Listado detallado (PostGIS):\n${activePlan.details_sql}`);
+    }
+    if (activePlan.sql) {
+      sqlParts.push(
+        activePlan.metrics_sql || activePlan.details_sql
+          ? `-- Geometrías en mapa (PostGIS):\n${activePlan.sql}`
+          : activePlan.sql
+      );
+    }
+
+    const showSamples =
+      !resolvedDetails && (!resolvedMetrics || resolvedMetrics.rows.length <= 1);
+    const rawFeaturesList = mainGeojson.features || [];
+    const sampleNames =
+      showSamples && !(resolvedMetrics && rawFeaturesList.length <= 1)
+        ? summarizeSampleNames(rawFeaturesList)
+        : '';
+
+    const auditLineHtml = resolvedMetrics
+      ? totalMatched > 0
+        ? `Motor: <code>PostGIS Spatial SQL</code> · Cálculo verificado · Elementos en mapa: <strong>${totalMatched}</strong>`
+        : `Motor: <code>PostGIS Spatial SQL</code> · Cálculo matemático verificado en PostGIS`
+      : `Motor: <code>PostGIS Spatial SQL</code> · Resultados: <strong>${totalMatched}</strong>`;
+
     return {
       plan: activePlan,
-      totalHighlighted: features.length,
+      totalHighlighted: features.length + contextFeatures.length,
       totalMatched,
       activatedOnlyCount: 0,
       combinedExtent,
-      sampleNames: summarizeSampleNames(mainGeojson.features || []),
-      auditLineHtml: `Motor: <code>PostGIS Spatial SQL</code> · Resultados: <strong>${totalMatched}</strong>`,
-      sqlUsed: activePlan.sql,
+      metricsHtml,
+      metricsRows: resolvedMetrics?.rows || null,
+      sampleNames,
+      auditLineHtml,
+      sqlUsed: sqlParts.join('\n\n'),
     };
   }
 
@@ -416,12 +641,6 @@ export function setupAIAssistant(map, layerManager, navController) {
           auditParts.push(`Capa: <code>${escapeHtml(qualified)}</code> · Filtro: <code>INCLUDE</code> (WMS activo)`);
           continue;
         }
-      } else if (
-        managed &&
-        !HEAVY_WMS_ONLY_WHEN_INCLUDE.has(shortId) &&
-        q.activate_layer !== false
-      ) {
-        layerManager.setLayerVisible(shortId, true);
       }
 
       const {features, rawFeatures, totalMatched} = await fetchWfsFeatures(
@@ -433,6 +652,7 @@ export function setupAIAssistant(map, layerManager, navController) {
       allRawFeatures.push(...rawFeatures);
 
       if (features.length > 0) {
+        for (const f of features) f.set('capa', shortId);
         aiHighlightSource.addFeatures(features);
         for (const f of features) {
           const g = f.getGeometry();
@@ -514,10 +734,19 @@ export function setupAIAssistant(map, layerManager, navController) {
       chatHistory.push({role: 'user', text: question});
       chatHistory.push({
         role: 'model',
-        text: JSON.stringify(outcome.plan),
+        text: JSON.stringify(
+          outcome.metricsRows
+            ? {...outcome.plan, computed_result: outcome.metricsRows}
+            : outcome.plan
+        ),
       });
 
-      if (outcome.totalHighlighted === 0 && outcome.activatedOnlyCount === 0) {
+      const hasVisualOrMathResult =
+        outcome.totalHighlighted > 0 ||
+        outcome.activatedOnlyCount > 0 ||
+        Boolean(outcome.metricsHtml);
+
+      if (!hasVisualOrMathResult) {
         appendMessage(
           'model',
           `<strong>${escapeHtml(outcome.plan.summary)}</strong>
@@ -525,8 +754,10 @@ export function setupAIAssistant(map, layerManager, navController) {
           {sqlToInspect: outcome.sqlUsed}
         );
       } else {
+        let zoomExtent = null;
         if (!isExtentEmpty(outcome.combinedExtent)) {
           lastMatchedExtent = [...outcome.combinedExtent];
+          zoomExtent = lastMatchedExtent;
           view.fit(outcome.combinedExtent, {
             padding: [90, 90, 90, layerManager.isPanelOpen() ? 380 : 90],
             maxZoom: 13.5,
@@ -534,6 +765,7 @@ export function setupAIAssistant(map, layerManager, navController) {
           });
         }
 
+        const metricsBlock = outcome.metricsHtml || '';
         const namesLine = outcome.sampleNames
           ? `<span class="ai-msg-samples">${outcome.sampleNames}</span>`
           : '';
@@ -541,10 +773,11 @@ export function setupAIAssistant(map, layerManager, navController) {
         appendMessage(
           'model',
           `<strong>${escapeHtml(outcome.plan.summary)}</strong>
+           ${metricsBlock}
            ${namesLine}
            <span class="ai-msg-meta">${outcome.auditLineHtml}</span>`,
           {
-            extentToZoom: lastMatchedExtent,
+            extentToZoom: zoomExtent,
             sqlToInspect: outcome.sqlUsed,
           }
         );
