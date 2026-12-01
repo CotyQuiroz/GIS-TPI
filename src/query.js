@@ -1082,6 +1082,9 @@ export function setupQuery(
     if (cardEl) {
       cardEl.classList.add('is-selected');
       activeCardEl = cardEl;
+      if (typeof cardEl.scrollIntoView === 'function') {
+        cardEl.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+      }
     }
   }
 
@@ -1476,9 +1479,26 @@ export function setupQuery(
 
     renderResultGroups(groupsWithMatches);
 
-    // En consulta por punto directa desde el mapa, mostrar popup flotante sobre el punto
-    if (!isFilterRefresh && kind === 'point' && flatResults.length > 0) {
-      showPopupForIndex(0, clickCoord3857);
+    // Mostrar popup flotante sobre el mapa tanto en consulta por punto como por rectángulo
+    if (!isFilterRefresh && flatResults.length > 0) {
+      let anchor = clickCoord3857;
+      if (!anchor && kind === 'box') {
+        const boxCenter = getExtentCenter(extent3857);
+        const firstGeom = flatResults[0]?.olFeature?.getGeometry();
+        if (firstGeom) {
+          const featCenter = getExtentCenter(firstGeom.getExtent());
+          const inBox =
+            featCenter &&
+            featCenter[0] >= extent3857[0] &&
+            featCenter[0] <= extent3857[2] &&
+            featCenter[1] >= extent3857[1] &&
+            featCenter[1] <= extent3857[3];
+          anchor = inBox ? featCenter : boxCenter;
+        } else {
+          anchor = boxCenter;
+        }
+      }
+      showPopupForIndex(0, anchor);
     }
   }
 
