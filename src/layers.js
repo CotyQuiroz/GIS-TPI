@@ -620,7 +620,7 @@ export function setupLayers(map, navController = null) {
         await pointClusterManager.reloadCatalog();
       }
       const capUrl = `${GEOSERVER_CONFIG.wmsUrl}?service=WMS&version=1.3.0&request=GetCapabilities`;
-      const response = await fetch(capUrl);
+      const response = await fetch(capUrl, {signal: AbortSignal.timeout(7000)});
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }

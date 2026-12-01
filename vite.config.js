@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import {defineConfig, loadEnv} from 'vite';
 import pg from 'pg';
 
@@ -430,6 +432,7 @@ function postgisBackendPlugin(env) {
       // 1. Verificar si TPI:puntos_interes ya existe en GeoServer
       const checkRes = await fetch(`${gsRestUrl}/layers/TPI:puntos_interes.json`, {
         headers: {Authorization: gsAuth, Accept: 'application/json'},
+        signal: AbortSignal.timeout(3000),
       });
       if (checkRes.ok) {
         geoServerPublished = true;
@@ -1030,8 +1033,12 @@ export default defineConfig(({mode}) => {
   const env = loadEnv(mode, process.cwd(), '');
 
   return {
+    cacheDir: path.join(os.tmpdir(), 'gis-tpi-vite-cache'),
     plugins: [postgisBackendPlugin(env)],
     server: {
+      warmup: {
+        clientFiles: ['./main.js', './src/*.js', './aiQuery.js'],
+      },
       proxy: {
         '/geoserver-wfst': {
           target: 'http://localhost:8080',

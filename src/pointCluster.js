@@ -95,43 +95,43 @@ function getContrastingTextColor(hex) {
   return luminance > 0.42 ? '#18181b' : '#ffffff';
 }
 
-  function getBadgeRadius(count) {
-    if (count < 10) return 14;
-    if (count < 50) return 16.5;
-    if (count < 200) return 19;
-    if (count < 1000) return 22;
-    if (count < 10000) return 25;
-    return 28;
-  }
+function getBadgeRadius(count) {
+  if (count < 10) return 14;
+  if (count < 50) return 16.5;
+  if (count < 200) return 19;
+  if (count < 1000) return 22;
+  if (count < 10000) return 25;
+  return 28;
+}
 
-    function formatCount(count) {
-      return count.toLocaleString('es-AR');
+function formatCount(count) {
+  return count.toLocaleString('es-AR');
+}
+
+function extractIndividualViewportPoints(coords, pointColors, viewExtent, resolution) {
+  const totalPairs = coords.length >>> 1;
+  if (totalPairs === 0) return [];
+
+  const pad = resolution * 64;
+  const minX = viewExtent[0] - pad;
+  const minY = viewExtent[1] - pad;
+  const maxX = viewExtent[2] + pad;
+  const maxY = viewExtent[3] + pad;
+
+  const features = [];
+  for (let i = 0; i < totalPairs; i++) {
+    const x = coords[i * 2];
+    const y = coords[i * 2 + 1];
+    if (x < minX || x > maxX || y < minY || y > maxY) continue;
+    const feat = new Feature(new Point([x, y]));
+    feat.set('isProvinceBadge', false, true);
+    if (pointColors && pointColors[i]) {
+      feat.set('singleColor', pointColors[i], true);
     }
-
-      function extractIndividualViewportPoints(coords, pointColors, viewExtent, resolution) {
-        const totalPairs = coords.length >>> 1;
-        if (totalPairs === 0) return [];
-
-        const pad = resolution * 64;
-        const minX = viewExtent[0] - pad;
-        const minY = viewExtent[1] - pad;
-        const maxX = viewExtent[2] + pad;
-        const maxY = viewExtent[3] + pad;
-
-        const features = [];
-        for (let i = 0; i < totalPairs; i++) {
-          const x = coords[i * 2];
-          const y = coords[i * 2 + 1];
-          if (x < minX || x > maxX || y < minY || y > maxY) continue;
-            const feat = new Feature(new Point([x, y]));
-            feat.set('isProvinceBadge', false, true);
-            if (pointColors && pointColors[i]) {
-              feat.set('singleColor', pointColors[i], true);
-            }
-            features.push(feat);
-          }
-          return features;
-        }
+    features.push(feat);
+  }
+  return features;
+}
 
 // --- Agrupamiento jerárquico (localidades por provincia, demás puntos por localidad) ---
 // Distancia en píxeles por debajo de la cual dos puntos de la misma partición se agrupan
@@ -256,411 +256,378 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
   };
 }
 
-        /**
-         * Gestor de agrupación jerárquica para capas puntuales:
-         * - Localidades: grupos por cercanía que nunca mezclan provincias distintas.
-         * - Demás capas de puntos: cada elemento se agrupa solo con los de su misma localidad (la más
-         *   cercana) y recién se muestra cuando esa localidad aparece separada (no agrupada).
-         * - Puntos de interés (capa editable): siempre individuales.
-         * - Clic sobre un grupo: acerca hasta separar sus elementos.
-         *
-         * @param {import('ol/Map').default} map
-         * @param {{ onLoadStart?: () => void, onLoadEnd?: () => void, onFallbackChange?: () => void, getMode?: () => string, isPanelOpen?: () => boolean }} [hooks]
-         */
-        export function createPointClusterManager(map, hooks = {}) {
-          const view = map.getView();
-          const geojsonFormat = new GeoJSON();
+/**
+ * Gestor de agrupación jerárquica para capas puntuales:
+ * - Localidades: grupos por cercanía que nunca mezclan provincias distintas.
+ * - Demás capas de puntos: cada elemento se agrupa solo con los de su misma localidad (la más
+ *   cercana) y recién se muestra cuando esa localidad aparece separada (no agrupada).
+ * - Puntos de interés (capa editable): siempre individuales.
+ * - Clic sobre un grupo: acerca hasta separar sus elementos.
+ *
+ * @param {import('ol/Map').default} map
+ * @param {{ onLoadStart?: () => void, onLoadEnd?: () => void, onFallbackChange?: () => void, getMode?: () => string, isPanelOpen?: () => boolean }} [hooks]
+ */
+export function createPointClusterManager(map, hooks = {}) {
+  const view = map.getView();
+  const geojsonFormat = new GeoJSON();
 
-          const pointLayerIds = new Set(KNOWN_POINT_LAYERS);
+  const pointLayerIds = new Set(KNOWN_POINT_LAYERS);
 
-          /**
-           * @type {Map<string, {
-           *   id: string,
-           *   qualifiedName: string,
-           *   category: string,
-           *   zIndex: number,
-           *   visible: boolean,
-           *   opacity: number,
-           *   coords: Float32Array | null,
-           *   pointColors: string[] | null,
-           *   provinceSummary: Array<{provId: number, provincia: string, count: number, x: number, y: number, extent: number[]}> | null,
-           *   loadingPromise: Promise<void> | null,
-           *   failed: boolean,
-           *   styleMeta: {fill: string, stroke: string, strokeWidth: number, radius: number, mark: string},
-           *   styleLoaded: boolean,
-           *   source: VectorSource,
-           *   layer: VectorLayer,
-           *   singleStyleCache: Map<string, Style>,
-           *   badgeStyleCache: Map<string, Style[]>
-           * }>}
-           */
-          const entries = new Map();
+  /**
+   * @type {Map<string, {
+   *   id: string,
+   *   qualifiedName: string,
+   *   category: string,
+   *   zIndex: number,
+   *   visible: boolean,
+   *   opacity: number,
+   *   coords: Float32Array | null,
+   *   pointColors: string[] | null,
+   *   provinceSummary: Array<{provId: number, provincia: string, count: number, x: number, y: number, extent: number[]}> | null,
+   *   loadingPromise: Promise<void> | null,
+   *   failed: boolean,
+   *   styleMeta: {fill: string, stroke: string, strokeWidth: number, radius: number, mark: string},
+   *   styleLoaded: boolean,
+   *   source: VectorSource,
+   *   layer: VectorLayer,
+   *   singleStyleCache: Map<string, Style>,
+   *   badgeStyleCache: Map<string, Style[]>
+   * }>}
+   */
+  const entries = new Map();
 
-          // --- Etiquetas con el nombre de las localidades (cuando ya están todas separadas) ---
-          // Capa aparte con "declutter": si dos nombres se pisan se oculta el de la localidad menos
-          // poblada (se agregan en orden de población); los puntos nunca se ocultan.
-          const localityLabelSource = new VectorSource();
-          const localityLabelStyleCache = new Map();
-          const localityLabelLayer = new VectorLayer({
-            source: localityLabelSource,
-            declutter: 'localidades-nombres',
-            zIndex: 60,
-            updateWhileAnimating: false,
-            updateWhileInteracting: false,
-            properties: {id: 'cluster-localidades-labels'},
-            style: (feature) => {
-              const name = feature.get('name');
-              let style = localityLabelStyleCache.get(name);
-              if (!style) {
-                style = new Style({
-                  text: new TextStyle({
-                    text: name,
-                    font: '600 12px Inter, system-ui, sans-serif',
-                    fill: new Fill({color: '#1f2937'}),
-                    stroke: new Stroke({color: 'rgba(255,255,255,0.95)', width: 3.5}),
-                    offsetY: -13,
-                    padding: [2, 4, 2, 4],
-                  }),
-                });
-                localityLabelStyleCache.set(name, style);
+  let rafPending = false;
+
+  async function discoverPointLayers(forceRefresh = false) {
+    try {
+      const url = forceRefresh ? '/api/point-layers?refresh=1' : '/api/point-layers';
+      const res = await fetch(url);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.layers)) {
+        for (const id of data.layers) {
+          pointLayerIds.add(id);
+        }
+      }
+    } catch {
+      // Respaldo silencioso con KNOWN_POINT_LAYERS
+    }
+  }
+
+  discoverPointLayers(false);
+
+  async function fetchLayerPointStyle(entry) {
+    if (entry.styleLoaded) return;
+    entry.styleLoaded = true;
+
+    if (entry.id === GEOSERVER_CONFIG.editableLayer) {
+      entry.styleMeta = {
+        fill: CATEGORY_COLOR_MAP.get('usuario') || '#ef4444',
+        stroke: '#ffffff',
+        strokeWidth: 2,
+        radius: 6,
+        mark: 'circle',
+      };
+      return;
+    }
+
+    try {
+      const params = new URLSearchParams({
+        SERVICE: 'WMS',
+        VERSION: '1.1.1',
+        REQUEST: 'GetLegendGraphic',
+        FORMAT: 'application/json',
+        LAYER: entry.qualifiedName,
+      });
+      const res = await fetch(`${GEOSERVER_CONFIG.wmsUrl}?${params.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const rule = data?.Legend?.[0]?.rules?.[0];
+      const pt = rule?.symbolizers?.[0]?.Point;
+      const g = Array.isArray(pt?.graphics) ? pt.graphics[0] : null;
+      if (g) {
+        const rawSize = Number(pt?.size);
+        entry.styleMeta = {
+          fill: g.fill || entry.styleMeta.fill,
+          stroke: g.stroke || '#232323',
+          strokeWidth: Math.min(2.2, Math.max(1, Number(g['stroke-width']) || 1.1)),
+          radius: Number.isFinite(rawSize) && rawSize > 0 ? Math.max(4, rawSize * 0.6) : 4.4,
+          mark: String(g.mark || 'circle').toLowerCase(),
+        };
+        entry.singleStyleCache.clear();
+        entry.badgeStyleCache.clear();
+        entry.layer.changed();
+      }
+    } catch {
+      // Mantiene color de categoría de respaldo
+    }
+  }
+
+  async function loadFallbackFromWfs(qualifiedName) {
+    const params = new URLSearchParams({
+      service: 'WFS',
+      version: '1.0.0',
+      request: 'GetFeature',
+      typeName: qualifiedName,
+      propertyName: 'geom',
+      outputFormat: 'application/json',
+      srsName: 'EPSG:4326',
+    });
+    const res = await fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const geojson = await res.json();
+    const feats = geojsonFormat.readFeatures(geojson, {
+      dataProjection: 'EPSG:4326',
+      featureProjection: 'EPSG:3857',
+    });
+    const list = [];
+    for (const f of feats) {
+      const geom = f.getGeometry();
+      if (!geom) continue;
+      const type = geom.getType();
+      if (type === 'Point') {
+        const [x, y] = geom.getCoordinates();
+        list.push(x, y);
+      } else if (type === 'MultiPoint') {
+        for (const [x, y] of geom.getCoordinates()) {
+          list.push(x, y);
+        }
+      }
+    }
+    return new Float32Array(list);
+  }
+
+  async function loadEditablePointsWithColors() {
+    const res = await fetch('/api/puntos-interes');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const geojson = await res.json();
+    const rawFeatures = Array.isArray(geojson?.features) ? geojson.features : [];
+    const coords = new Float32Array(rawFeatures.length * 2);
+    const colors = [];
+    let outIdx = 0;
+    for (const f of rawFeatures) {
+      const c = f?.geometry?.coordinates;
+      if (!Array.isArray(c) || c.length < 2) continue;
+      const [mx, my] = fromLonLat([Number(c[0]), Number(c[1])]);
+      if (!Number.isFinite(mx) || !Number.isFinite(my)) continue;
+      coords[outIdx * 2] = mx;
+      coords[outIdx * 2 + 1] = my;
+      const cat = f?.properties?.categoria || 'Otro';
+      colors.push(PUNTOS_INTERES_COLORS[cat] || '#2c2c2e');
+      outIdx += 1;
+    }
+    return {
+      coords: outIdx === rawFeatures.length ? coords : coords.subarray(0, outIdx * 2),
+      colors,
+    };
+  }
+
+  async function ensureLayerLoaded(entry, forceBust = false) {
+    if (entry.coords && !forceBust) return;
+    if (entry.loadingPromise) return entry.loadingPromise;
+
+    if (hooks.onLoadStart) hooks.onLoadStart();
+
+    entry.loadingPromise = (async () => {
+      try {
+        fetchLayerPointStyle(entry);
+
+        const qs = new URLSearchParams({ layer: entry.id });
+        if (forceBust) qs.set('bust', String(Date.now()));
+
+        // Cargar en paralelo el conteo exacto por provincia y las coordenadas individuales
+        const provPromise = fetch(`/api/layer-province-counts?${qs.toString()}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => (Array.isArray(d?.provinces) ? d.provinces : null))
+          .catch(() => null);
+
+        const ptsPromise =
+          entry.id === GEOSERVER_CONFIG.editableLayer
+            ? loadEditablePointsWithColors()
+            : fetch(`/api/layer-points?${qs.toString()}`).then(async (res) => {
+              if (res.ok) {
+                const buf = await res.arrayBuffer();
+                return { coords: new Float32Array(buf), colors: null };
               }
-              return style;
-            },
-          });
-          map.addLayer(localityLabelLayer);
-
-          let rafPending = false;
-
-          async function discoverPointLayers(forceRefresh = false) {
-            try {
-              const url = forceRefresh ? '/api/point-layers?refresh=1' : '/api/point-layers';
-              const res = await fetch(url);
-              if (!res.ok) return;
-              const data = await res.json();
-              if (Array.isArray(data?.layers)) {
-                for (const id of data.layers) {
-                  pointLayerIds.add(id);
-                }
-              }
-            } catch {
-              // Respaldo silencioso con KNOWN_POINT_LAYERS
-            }
-          }
-
-          discoverPointLayers(false);
-
-          async function fetchLayerPointStyle(entry) {
-            if (entry.styleLoaded) return;
-            entry.styleLoaded = true;
-
-            if (entry.id === GEOSERVER_CONFIG.editableLayer) {
-              entry.styleMeta = {
-                fill: CATEGORY_COLOR_MAP.get('usuario') || '#ef4444',
-                stroke: '#ffffff',
-                strokeWidth: 2,
-                radius: 6,
-                mark: 'circle',
+              return {
+                coords: await loadFallbackFromWfs(entry.qualifiedName),
+                colors: null,
               };
-              return;
-            }
-
-            try {
-              const params = new URLSearchParams({
-                SERVICE: 'WMS',
-                VERSION: '1.1.1',
-                REQUEST: 'GetLegendGraphic',
-                FORMAT: 'application/json',
-                LAYER: entry.qualifiedName,
-              });
-              const res = await fetch(`${GEOSERVER_CONFIG.wmsUrl}?${params.toString()}`);
-              if (!res.ok) return;
-              const data = await res.json();
-              const rule = data?.Legend?.[0]?.rules?.[0];
-              const pt = rule?.symbolizers?.[0]?.Point;
-              const g = Array.isArray(pt?.graphics) ? pt.graphics[0] : null;
-              if (g) {
-                const rawSize = Number(pt?.size);
-                entry.styleMeta = {
-                  fill: g.fill || entry.styleMeta.fill,
-                  stroke: g.stroke || '#232323',
-                  strokeWidth: Math.min(2.2, Math.max(1, Number(g['stroke-width']) || 1.1)),
-                  radius: Number.isFinite(rawSize) && rawSize > 0 ? Math.max(4, rawSize * 0.6) : 4.4,
-                  mark: String(g.mark || 'circle').toLowerCase(),
-                };
-                entry.singleStyleCache.clear();
-                entry.badgeStyleCache.clear();
-                entry.layer.changed();
-              }
-            } catch {
-              // Mantiene color de categoría de respaldo
-            }
-          }
-
-          async function loadFallbackFromWfs(qualifiedName) {
-            const params = new URLSearchParams({
-              service: 'WFS',
-              version: '1.0.0',
-              request: 'GetFeature',
-              typeName: qualifiedName,
-              propertyName: 'geom',
-              outputFormat: 'application/json',
-              srsName: 'EPSG:4326',
             });
-            const res = await fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const geojson = await res.json();
-            const feats = geojsonFormat.readFeatures(geojson, {
-              dataProjection: 'EPSG:4326',
-              featureProjection: 'EPSG:3857',
-            });
-            const list = [];
-            for (const f of feats) {
-              const geom = f.getGeometry();
-              if (!geom) continue;
-              const type = geom.getType();
-              if (type === 'Point') {
-                const [x, y] = geom.getCoordinates();
-                list.push(x, y);
-              } else if (type === 'MultiPoint') {
-                for (const [x, y] of geom.getCoordinates()) {
-                  list.push(x, y);
-                }
-              }
-            }
-            return new Float32Array(list);
-          }
 
-          async function loadEditablePointsWithColors() {
-            const res = await fetch('/api/puntos-interes');
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const geojson = await res.json();
-            const rawFeatures = Array.isArray(geojson?.features) ? geojson.features : [];
-            const coords = new Float32Array(rawFeatures.length * 2);
-            const colors = [];
-            let outIdx = 0;
-            for (const f of rawFeatures) {
-              const c = f?.geometry?.coordinates;
-              if (!Array.isArray(c) || c.length < 2) continue;
-              const [mx, my] = fromLonLat([Number(c[0]), Number(c[1])]);
-              if (!Number.isFinite(mx) || !Number.isFinite(my)) continue;
-              coords[outIdx * 2] = mx;
-              coords[outIdx * 2 + 1] = my;
-              const cat = f?.properties?.categoria || 'Otro';
-              colors.push(PUNTOS_INTERES_COLORS[cat] || '#2c2c2e');
-              outIdx += 1;
-            }
-            return {
-              coords: outIdx === rawFeatures.length ? coords : coords.subarray(0, outIdx * 2),
-              colors,
-            };
-          }
+        const [provSummary, ptsData] = await Promise.all([provPromise, ptsPromise]);
+        // El resumen provincial es opcional: el agrupamiento se calcula en el navegador
 
-          async function ensureLayerLoaded(entry, forceBust = false) {
-            if (entry.coords && !forceBust) return;
-            if (entry.loadingPromise) return entry.loadingPromise;
+        entry.provinceSummary = provSummary;
+        entry.coords = ptsData.coords;
+        entry.pointColors = ptsData.colors;
+        entry.failed = false;
+      } catch (err) {
+        console.warn(`Respaldo WMS para capa puntual ${entry.id}:`, err);
+        entry.failed = true;
+        if (hooks.onFallbackChange) hooks.onFallbackChange();
+      } finally {
+        entry.loadingPromise = null;
+        if (hooks.onLoadEnd) hooks.onLoadEnd();
+        scheduleRefresh();
+      }
+    })();
 
-            if (hooks.onLoadStart) hooks.onLoadStart();
-
-            entry.loadingPromise = (async () => {
-              try {
-                fetchLayerPointStyle(entry);
-
-                const qs = new URLSearchParams({ layer: entry.id });
-                if (forceBust) qs.set('bust', String(Date.now()));
-
-                  // Cargar en paralelo el conteo exacto por provincia y las coordenadas individuales
-                  const provPromise = fetch(`/api/layer-province-counts?${qs.toString()}`)
-                    .then((r) => (r.ok ? r.json() : null))
-                    .then((d) => (Array.isArray(d?.provinces) ? d.provinces : null))
-                    .catch(() => null);
-
-                  const ptsPromise =
-                    entry.id === GEOSERVER_CONFIG.editableLayer
-                      ? loadEditablePointsWithColors()
-                      : fetch(`/api/layer-points?${qs.toString()}`).then(async (res) => {
-                        if (res.ok) {
-                          const buf = await res.arrayBuffer();
-                          return { coords: new Float32Array(buf), colors: null };
-                        }
-                        return {
-                          coords: await loadFallbackFromWfs(entry.qualifiedName),
-                          colors: null,
-                        };
-                      });
-
-                  const [provSummary, ptsData] = await Promise.all([provPromise, ptsPromise]);
-                  // El resumen provincial es opcional: el agrupamiento se calcula en el navegador
-
-                  entry.provinceSummary = provSummary;
-                  entry.coords = ptsData.coords;
-                  entry.pointColors = ptsData.colors;
-                  entry.failed = false;
-                } catch (err) {
-                  console.warn(`Respaldo WMS para capa puntual ${entry.id}:`, err);
-                  entry.failed = true;
-                  if (hooks.onFallbackChange) hooks.onFallbackChange();
-                } finally {
-                  entry.loadingPromise = null;
-                  if (hooks.onLoadEnd) hooks.onLoadEnd();
-                  scheduleRefresh();
-                }
-              }) ();
-
-              return entry.loadingPromise;
-            }
+    return entry.loadingPromise;
+  }
 
   function buildSinglePointStyle(entry, customColor = null) {
-              const fill = customColor || entry.styleMeta.fill;
-              const cacheKey = `${fill}|${entry.styleMeta.stroke}|${entry.styleMeta.mark}|${entry.styleMeta.radius}`;
-              let cached = entry.singleStyleCache.get(cacheKey);
-              if (cached) return cached;
+    const fill = customColor || entry.styleMeta.fill;
+    const cacheKey = `${fill}|${entry.styleMeta.stroke}|${entry.styleMeta.mark}|${entry.styleMeta.radius}`;
+    let cached = entry.singleStyleCache.get(cacheKey);
+    if (cached) return cached;
 
-              const fillObj = new Fill({ color: fill });
-              const strokeObj = new Stroke({
-                color: customColor ? '#ffffff' : entry.styleMeta.stroke,
-                width: customColor ? 2 : entry.styleMeta.strokeWidth,
-              });
-              const r = customColor ? 6.2 : entry.styleMeta.radius;
-              const mark = entry.styleMeta.mark;
+    const fillObj = new Fill({ color: fill });
+    const strokeObj = new Stroke({
+      color: customColor ? '#ffffff' : entry.styleMeta.stroke,
+      width: customColor ? 2 : entry.styleMeta.strokeWidth,
+    });
+    const r = customColor ? 6.2 : entry.styleMeta.radius;
+    const mark = entry.styleMeta.mark;
 
-              let image;
-              if (mark === 'square') {
-                image = new RegularShape({
-                  points: 4,
-                  radius: r * 1.25,
-                  angle: Math.PI / 4,
-                  fill: fillObj,
-                  stroke: strokeObj,
-                });
-              } else if (mark === 'triangle') {
-                image = new RegularShape({
-                  points: 3,
-                  radius: r * 1.35,
-                  fill: fillObj,
-                  stroke: strokeObj,
-                });
-              } else if (mark === 'star') {
-                image = new RegularShape({
-                  points: 5,
-                  radius: r * 1.45,
-                  radius2: r * 0.65,
-                  fill: fillObj,
-                  stroke: strokeObj,
-                });
-              } else {
-                image = new CircleStyle({
-                  radius: r,
-                  fill: fillObj,
-                  stroke: strokeObj,
-                });
-              }
+    let image;
+    if (mark === 'square') {
+      image = new RegularShape({
+        points: 4,
+        radius: r * 1.25,
+        angle: Math.PI / 4,
+        fill: fillObj,
+        stroke: strokeObj,
+      });
+    } else if (mark === 'triangle') {
+      image = new RegularShape({
+        points: 3,
+        radius: r * 1.35,
+        fill: fillObj,
+        stroke: strokeObj,
+      });
+    } else if (mark === 'star') {
+      image = new RegularShape({
+        points: 5,
+        radius: r * 1.45,
+        radius2: r * 0.65,
+        fill: fillObj,
+        stroke: strokeObj,
+      });
+    } else {
+      image = new CircleStyle({
+        radius: r,
+        fill: fillObj,
+        stroke: strokeObj,
+      });
+    }
 
-              cached = new Style({ image });
-              entry.singleStyleCache.set(cacheKey, cached);
-              return cached;
-            }
+    cached = new Style({ image });
+    entry.singleStyleCache.set(cacheKey, cached);
+    return cached;
+  }
 
-              function buildProvinceBadgeStyle(entry, count) {
-                const label = formatCount(count);
-                const cacheKey = `${entry.styleMeta.fill}|${label}`;
-                let cached = entry.badgeStyleCache.get(cacheKey);
-                if (cached) return cached;
+  function buildProvinceBadgeStyle(entry, count) {
+    const label = formatCount(count);
+    const cacheKey = `${entry.styleMeta.fill}|${label}`;
+    let cached = entry.badgeStyleCache.get(cacheKey);
+    if (cached) return cached;
 
-                const fillHex = entry.styleMeta.fill;
-                const textColor = getContrastingTextColor(fillHex);
-                const radius = getBadgeRadius(count);
-                const fontSize = label.length >= 6 ? 10.5 : label.length >= 4 ? 11.5 : 12.5;
+    const fillHex = entry.styleMeta.fill;
+    const textColor = getContrastingTextColor(fillHex);
+    const radius = getBadgeRadius(count);
+    const fontSize = label.length >= 6 ? 10.5 : label.length >= 4 ? 11.5 : 12.5;
 
-                cached = [
-                  new Style({
-                    image: new CircleStyle({
-                      radius: radius + 5,
-                      fill: new Fill({ color: hexToRgba(fillHex, 0.28) }),
-                      stroke: new Stroke({ color: hexToRgba(fillHex, 0.48), width: 1 }),
-                    }),
-                  }),
-                  new Style({
-                    image: new CircleStyle({
-                      radius,
-                      fill: new Fill({ color: fillHex }),
-                      stroke: new Stroke({ color: '#ffffff', width: 2.2 }),
-                    }),
-                    text: new TextStyle({
-                      text: label,
-                      font: `700 ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`,
-                      fill: new Fill({ color: textColor }),
-                      offsetY: 0.5,
-                    }),
-                  }),
-                ];
+    cached = [
+      new Style({
+        image: new CircleStyle({
+          radius: radius + 5,
+          fill: new Fill({ color: hexToRgba(fillHex, 0.28) }),
+          stroke: new Stroke({ color: hexToRgba(fillHex, 0.48), width: 1 }),
+        }),
+      }),
+      new Style({
+        image: new CircleStyle({
+          radius,
+          fill: new Fill({ color: fillHex }),
+          stroke: new Stroke({ color: '#ffffff', width: 2.2 }),
+        }),
+        text: new TextStyle({
+          text: label,
+          font: `700 ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`,
+          fill: new Fill({ color: textColor }),
+          offsetY: 0.5,
+        }),
+      }),
+    ];
 
-                entry.badgeStyleCache.set(cacheKey, cached);
-                return cached;
-              }
+    entry.badgeStyleCache.set(cacheKey, cached);
+    return cached;
+  }
 
-              function getOrCreateEntry(item) {
-                let entry = entries.get(item.id);
-                if (entry) {
-                  entry.qualifiedName = item.qualifiedName;
-                  entry.category = item.category;
-                  entry.zIndex = item.zIndex;
-                  entry.layer.setZIndex(item.zIndex);
-                  return entry;
-                }
+  function getOrCreateEntry(item) {
+    let entry = entries.get(item.id);
+    if (entry) {
+      entry.qualifiedName = item.qualifiedName;
+      entry.category = item.category;
+      entry.zIndex = item.zIndex;
+      entry.layer.setZIndex(item.zIndex);
+      return entry;
+    }
 
-                const fallbackColor = CATEGORY_COLOR_MAP.get(item.category) || '#3b82f6';
-                const source = new VectorSource();
-                const newEntry = {
-                  id: item.id,
-                  qualifiedName: item.qualifiedName,
-                  category: item.category,
-                  zIndex: item.zIndex,
-                  visible: false,
-                  opacity: item.opacity ?? 1,
-                  coords: null,
-                  pointColors: null,
-                  provinceSummary: null,
-                  loadingPromise: null,
-                  failed: false,
-                  styleMeta: {
-                    fill: fallbackColor,
-                    stroke: '#232323',
-                    strokeWidth: 1.1,
-                    radius: 4.4,
-                    mark: 'circle',
-                  },
-                  styleLoaded: false,
-                  source,
-                  layer: null,
-                  singleStyleCache: new Map(),
-                  badgeStyleCache: new Map(),
-                };
+    const fallbackColor = CATEGORY_COLOR_MAP.get(item.category) || '#3b82f6';
+    const source = new VectorSource();
+    const newEntry = {
+      id: item.id,
+      qualifiedName: item.qualifiedName,
+      category: item.category,
+      zIndex: item.zIndex,
+      visible: false,
+      opacity: item.opacity ?? 1,
+      coords: null,
+      pointColors: null,
+      provinceSummary: null,
+      loadingPromise: null,
+      failed: false,
+      styleMeta: {
+        fill: fallbackColor,
+        stroke: '#232323',
+        strokeWidth: 1.1,
+        radius: 4.4,
+        mark: 'circle',
+      },
+      styleLoaded: false,
+      source,
+      layer: null,
+      singleStyleCache: new Map(),
+      badgeStyleCache: new Map(),
+    };
 
-                const vectorLayer = new VectorLayer({
-                  source,
-                  visible: false,
-                  opacity: newEntry.opacity,
-                  zIndex: item.zIndex,
-                  updateWhileAnimating: false,
-                  updateWhileInteracting: false,
-                  properties: {
-                    id: `cluster-${item.id}`,
-                    isPointClusterLayer: true,
-                    layerId: item.id,
-                  },
-                  style: (feature) => {
-                      if (feature.get('isProvinceBadge')) {
-                        return buildProvinceBadgeStyle(newEntry, feature.get('clusterCount') || 0);
-                      }
-                      return buildSinglePointStyle(newEntry, feature.get('singleColor') || null);
-                    },
-                  });
+    const vectorLayer = new VectorLayer({
+      source,
+      visible: false,
+      opacity: newEntry.opacity,
+      zIndex: item.zIndex,
+      updateWhileAnimating: false,
+      updateWhileInteracting: false,
+      properties: {
+        id: `cluster-${item.id}`,
+        isPointClusterLayer: true,
+        layerId: item.id,
+      },
+      style: (feature) => {
+        if (feature.get('isProvinceBadge')) {
+          return buildProvinceBadgeStyle(newEntry, feature.get('clusterCount') || 0);
+        }
+        return buildSinglePointStyle(newEntry, feature.get('singleColor') || null);
+      },
+    });
 
-                newEntry.layer = vectorLayer;
-                map.addLayer(vectorLayer);
-                entries.set(item.id, newEntry);
-                return newEntry;
-              }
+    newEntry.layer = vectorLayer;
+    map.addLayer(vectorLayer);
+    entries.set(item.id, newEntry);
+    return newEntry;
+  }
 
   // --- Localidades con su provincia (base de la jerarquía de agrupamiento) ---
   /** @type {{xs: Float64Array, ys: Float64Array, prov: Int32Array, nearest: (x: number, y: number) => number} | null} */
@@ -717,7 +684,7 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
       if (!provIds.has(r.provincia)) provIds.set(r.provincia, provIds.size);
       prov[i] = provIds.get(r.provincia);
     });
-    return {xs, ys, prov, names};
+    return { xs, ys, prov, names };
   }
 
   function ensureLocalities() {
@@ -728,8 +695,8 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
           console.warn('Localidades compactas no disponibles, se usa WFS:', err);
           return fetchLocalitiesFromWfs();
         })
-        .then(({xs, ys, prov, names}) => {
-          localities = {xs, ys, prov, names: names || [], nearest: buildNearestLocalityIndex(xs, ys)};
+        .then(({ xs, ys, prov, names }) => {
+          localities = { xs, ys, prov, names: names || [], nearest: buildNearestLocalityIndex(xs, ys) };
           scheduleRefresh();
           return localities;
         })
@@ -820,7 +787,7 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
         if (provId === undefined) continue;
         let acc = byProv.get(provId);
         if (!acc) {
-          acc = {sx: 0, sy: 0, count: 0, extent: [Infinity, Infinity, -Infinity, -Infinity]};
+          acc = { sx: 0, sy: 0, count: 0, extent: [Infinity, Infinity, -Infinity, -Infinity] };
           byProv.set(provId, acc);
         }
         acc.sx += x;
@@ -914,9 +881,6 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
    */
   function refreshAllVisibleLayers() {
     rafPending = false;
-    // Las etiquetas se vuelven a armar en cada refresco (solo las de la vista actual)
-    localityLabelSource.clear(true);
-    localityLabelSource.changed();
     const size = map.getSize();
     const resolution = view.getResolution();
     if (!size || !resolution) return;
@@ -930,7 +894,7 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
     if (activeEntries.length === 0) return;
 
     if (!localities) {
-      ensureLocalities().catch(() => {});
+      ensureLocalities().catch(() => { });
       return;
     }
 
@@ -990,21 +954,6 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
             return inView(localities.xs[i], localities.ys[i]);
           });
           features = buildClusterFeatures(entry, visibleClusters, locX, locY);
-
-          // Todas las localidades separadas: nombre de cada una (en orden de población)
-          if (scale <= LOCALITY_SEPARATE_AT_SCALE && localities.names.length) {
-            const labels = [];
-            for (const members of visibleClusters) {
-              const i = members[0];
-              const name = localities.names[i];
-              if (!name) continue;
-              const label = new Feature(new Point([localities.xs[i], localities.ys[i]]));
-              label.set('name', name, true);
-              labels.push(label);
-            }
-            localityLabelLayer.setOpacity(entry.opacity ?? 1);
-            localityLabelSource.addFeatures(labels);
-          }
         }
       } else {
         // Las demás capas de puntos se agrupan todas juntas más abajo
@@ -1114,45 +1063,45 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
     return [Math.cos(angle) * radiusPx * resolution, Math.sin(angle) * radiusPx * resolution];
   }
 
-                function scheduleRefresh() {
-                  if (rafPending) return;
-                  rafPending = true;
-                  requestAnimationFrame(refreshAllVisibleLayers);
-                }
+  function scheduleRefresh() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(refreshAllVisibleLayers);
+  }
 
-                view.on('change:resolution', scheduleRefresh);
-                map.on('moveend', scheduleRefresh);
+  view.on('change:resolution', scheduleRefresh);
+  map.on('moveend', scheduleRefresh);
 
-                // --- Interacción en modo Paneo: cursor pointer + clic sobre el resumen provincial para acercarse a esa provincia y ver sus elementos en detalle ---
-                map.on('pointermove', (event) => {
-                  const targetEl = map.getTargetElement();
-                  if (!targetEl) return;
+  // --- Interacción en modo Paneo: cursor pointer + clic sobre el resumen provincial para acercarse a esa provincia y ver sus elementos en detalle ---
+  map.on('pointermove', (event) => {
+    const targetEl = map.getTargetElement();
+    if (!targetEl) return;
 
-                  if (event.dragging || (hooks.getMode && hooks.getMode() !== 'pan')) {
-                    if (targetEl.style.cursor === 'pointer') {
-                      targetEl.style.cursor = '';
-                    }
-                    return;
-                  }
+    if (event.dragging || (hooks.getMode && hooks.getMode() !== 'pan')) {
+      if (targetEl.style.cursor === 'pointer') {
+        targetEl.style.cursor = '';
+      }
+      return;
+    }
 
-                  let overBadge = false;
-                  map.forEachFeatureAtPixel(
-                    event.pixel,
-                    (feature) => {
-                        if (feature.get('isProvinceBadge')) {
-                          overBadge = true;
-                          return true;
-                        }
-                        return false;
-                      },
-                      {
-                        layerFilter: (l) => Boolean(l.get('isPointClusterLayer')),
-                          hitTolerance: 3,
+    let overBadge = false;
+    map.forEachFeatureAtPixel(
+      event.pixel,
+      (feature) => {
+        if (feature.get('isProvinceBadge')) {
+          overBadge = true;
+          return true;
+        }
+        return false;
+      },
+      {
+        layerFilter: (l) => Boolean(l.get('isPointClusterLayer')),
+        hitTolerance: 3,
       }
     );
 
-                  targetEl.style.cursor = overBadge ? 'pointer' : '';
-                });
+    targetEl.style.cursor = overBadge ? 'pointer' : '';
+  });
 
   // Clic sobre un grupo (en modo Paneo): acercar hasta que sus elementos se separen
   map.on('singleclick', (event) => {
@@ -1181,7 +1130,7 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
     const sizeMap = Array.isArray(extent) ? Math.max(extent[2] - extent[0], extent[3] - extent[1]) : 0;
 
     if (!sizeMap || sizeMap < view.getResolution() * 4) {
-      view.animate({center, zoom: currentZoom + 2, duration: 450});
+      view.animate({ center, zoom: currentZoom + 2, duration: 450 });
       return;
     }
     const leftPad = hooks.isPanelOpen && hooks.isPanelOpen() ? 370 : 80;
@@ -1202,138 +1151,138 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
     });
   });
 
-                return {
-                  /**
-                   * Lleva el mapa a la escala donde los puntos de la capa se ven todos separados,
-                   * centrado en el punto de esa capa más cercano a lo que se está mirando.
-                   * @returns {Promise<boolean>} false si la capa no es de puntos agrupados
-                   */
-                  async zoomToSeparation(layerId) {
-                    if (!pointLayerIds.has(layerId) || layerId === GEOSERVER_CONFIG.editableLayer) {
-                      return false;
-                    }
-                    const entry = entries.get(layerId);
-                    if (entry && entry.loadingPromise) {
-                      await entry.loadingPromise;
-                    }
+  return {
+    /**
+     * Lleva el mapa a la escala donde los puntos de la capa se ven todos separados,
+     * centrado en el punto de esa capa más cercano a lo que se está mirando.
+     * @returns {Promise<boolean>} false si la capa no es de puntos agrupados
+     */
+    async zoomToSeparation(layerId) {
+      if (!pointLayerIds.has(layerId) || layerId === GEOSERVER_CONFIG.editableLayer) {
+        return false;
+      }
+      const entry = entries.get(layerId);
+      if (entry && entry.loadingPromise) {
+        await entry.loadingPromise;
+      }
 
-                    const isLocalityLayer = layerId === LOCALITY_LAYER_ID;
-                    const targetScale = isLocalityLayer ? LOCALITY_SEPARATE_AT_SCALE : CHILD_SEPARATE_AT_SCALE;
+      const isLocalityLayer = layerId === LOCALITY_LAYER_ID;
+      const targetScale = isLocalityLayer ? LOCALITY_SEPARATE_AT_SCALE : CHILD_SEPARATE_AT_SCALE;
 
-                    // Centro: el punto de la capa más cercano al centro actual (para no caer en una zona vacía)
-                    let center = view.getCenter();
-                    let coords = entry && entry.coords;
-                    if (isLocalityLayer && localities) {
-                      coords = null;
-                      let best = Infinity;
-                      for (let i = 0; i < localities.xs.length; i++) {
-                        const d2 = (localities.xs[i] - center[0]) ** 2 + (localities.ys[i] - center[1]) ** 2;
-                        if (d2 < best) {
-                          best = d2;
-                          center = [localities.xs[i], localities.ys[i]];
-                        }
-                      }
-                    }
-                    if (coords && coords.length >= 2) {
-                      const [cx, cy] = center;
-                      let best = Infinity;
-                      let target = center;
-                      for (let i = 0; i < coords.length; i += 2) {
-                        const d2 = (coords[i] - cx) ** 2 + (coords[i + 1] - cy) ** 2;
-                        if (d2 < best) {
-                          best = d2;
-                          target = [coords[i], coords[i + 1]];
-                        }
-                      }
-                      center = target;
-                    }
+      // Centro: el punto de la capa más cercano al centro actual (para no caer en una zona vacía)
+      let center = view.getCenter();
+      let coords = entry && entry.coords;
+      if (isLocalityLayer && localities) {
+        coords = null;
+        let best = Infinity;
+        for (let i = 0; i < localities.xs.length; i++) {
+          const d2 = (localities.xs[i] - center[0]) ** 2 + (localities.ys[i] - center[1]) ** 2;
+          if (d2 < best) {
+            best = d2;
+            center = [localities.xs[i], localities.ys[i]];
+          }
+        }
+      }
+      if (coords && coords.length >= 2) {
+        const [cx, cy] = center;
+        let best = Infinity;
+        let target = center;
+        for (let i = 0; i < coords.length; i += 2) {
+          const d2 = (coords[i] - cx) ** 2 + (coords[i + 1] - cy) ** 2;
+          if (d2 < best) {
+            best = d2;
+            target = [coords[i], coords[i + 1]];
+          }
+        }
+        center = target;
+      }
 
-                    // Resolución que corresponde a esa escala en esta latitud (algo más cerca para pasar el umbral)
-                    const metersPerUnit = getPointResolution(view.getProjection(), 1, center, 'm');
-                    const resolution = ((targetScale * OGC_PIXEL_SIZE_METERS) / metersPerUnit) * 0.95;
-                    view.animate({center, resolution, duration: 700});
-                    return true;
-                  },
+      // Resolución que corresponde a esa escala en esta latitud (algo más cerca para pasar el umbral)
+      const metersPerUnit = getPointResolution(view.getProjection(), 1, center, 'm');
+      const resolution = ((targetScale * OGC_PIXEL_SIZE_METERS) / metersPerUnit) * 0.95;
+      view.animate({ center, resolution, duration: 700 });
+      return true;
+    },
 
-                  shouldClusterLayer(layerId) {
-                    if (!pointLayerIds.has(layerId)) return false;
-                    const entry = entries.get(layerId);
-                    if (entry && entry.failed) return false;
-                    return true;
-                  },
+    shouldClusterLayer(layerId) {
+      if (!pointLayerIds.has(layerId)) return false;
+      const entry = entries.get(layerId);
+      if (entry && entry.failed) return false;
+      return true;
+    },
 
-                  syncLayers(managedLayers, forceBust = false) {
-                    const seenIds = new Set();
+    syncLayers(managedLayers, forceBust = false) {
+      const seenIds = new Set();
 
-                    for (const item of managedLayers) {
-                      if (!pointLayerIds.has(item.id)) continue;
-                      seenIds.add(item.id);
+      for (const item of managedLayers) {
+        if (!pointLayerIds.has(item.id)) continue;
+        seenIds.add(item.id);
 
-                      if (!item.visible) {
-                        const existing = entries.get(item.id);
-                        if (existing) {
-                          existing.visible = false;
-                          existing.layer.setVisible(false);
-                          existing.source.clear(true);
-                        }
-                        continue;
-                      }
+        if (!item.visible) {
+          const existing = entries.get(item.id);
+          if (existing) {
+            existing.visible = false;
+            existing.layer.setVisible(false);
+            existing.source.clear(true);
+          }
+          continue;
+        }
 
-                      const entry = getOrCreateEntry(item);
-                      entry.visible = true;
-                      entry.opacity = item.opacity;
-                      entry.layer.setOpacity(item.opacity);
-                      entry.layer.setZIndex(item.zIndex);
-                      entry.layer.setVisible(!entry.failed);
+        const entry = getOrCreateEntry(item);
+        entry.visible = true;
+        entry.opacity = item.opacity;
+        entry.layer.setOpacity(item.opacity);
+        entry.layer.setZIndex(item.zIndex);
+        entry.layer.setVisible(!entry.failed);
 
-                      if (forceBust) {
-                        entry.coords = null;
-                        entry.provinceSummary = null;
-                        entry.failed = false;
-                      }
+        if (forceBust) {
+          entry.coords = null;
+          entry.provinceSummary = null;
+          entry.failed = false;
+        }
 
-                      ensureLayerLoaded(entry, forceBust);
-                    }
+        ensureLayerLoaded(entry, forceBust);
+      }
 
-                    for (const [id, entry] of entries.entries()) {
-                      if (!seenIds.has(id)) {
-                        entry.visible = false;
-                        entry.layer.setVisible(false);
-                        entry.source.clear(true);
-                      }
-                    }
+      for (const [id, entry] of entries.entries()) {
+        if (!seenIds.has(id)) {
+          entry.visible = false;
+          entry.layer.setVisible(false);
+          entry.source.clear(true);
+        }
+      }
 
-                    scheduleRefresh();
-                  },
+      scheduleRefresh();
+    },
 
-                  invalidateLayer(layerId) {
-                    const entry = entries.get(layerId);
-                    if (!entry) return;
-                    entry.coords = null;
-                    entry.pointColors = null;
-                    entry.provinceSummary = null;
-                    entry.failed = false;
-                    if (entry.visible) {
-                      ensureLayerLoaded(entry, true);
-                    }
-                  },
+    invalidateLayer(layerId) {
+      const entry = entries.get(layerId);
+      if (!entry) return;
+      entry.coords = null;
+      entry.pointColors = null;
+      entry.provinceSummary = null;
+      entry.failed = false;
+      if (entry.visible) {
+        ensureLayerLoaded(entry, true);
+      }
+    },
 
-                  async reloadCatalog() {
-                    await discoverPointLayers(true);
-                    for (const entry of entries.values()) {
-                      entry.coords = null;
-                      entry.pointColors = null;
-                      entry.provinceSummary = null;
-                      entry.failed = false;
-                      entry.styleLoaded = false;
-                    }
-                  },
+    async reloadCatalog() {
+      await discoverPointLayers(true);
+      for (const entry of entries.values()) {
+        entry.coords = null;
+        entry.pointColors = null;
+        entry.provinceSummary = null;
+        entry.failed = false;
+        entry.styleLoaded = false;
+      }
+    },
 
-                  destroy() {
-                    for (const entry of entries.values()) {
-                      map.removeLayer(entry.layer);
-                    }
-                    entries.clear();
-                  },
-                };
-              }
+    destroy() {
+      for (const entry of entries.values()) {
+        map.removeLayer(entry.layer);
+      }
+      entries.clear();
+    },
+  };
+}

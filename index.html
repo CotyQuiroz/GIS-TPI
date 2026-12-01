@@ -10,10 +10,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-    rel="stylesheet" />
+    rel="stylesheet" media="print" onload="this.media='all'" />
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #eceef2; }
-    #app > :not(#app-loader) { visibility: hidden; }
+    #app:not(.is-ready) > :not(#app-loader) { visibility: hidden; }
     .app-loader {
       position: fixed;
       inset: 0;
@@ -23,7 +23,7 @@
       background: #eceef2;
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     }
-    .app-loader[hidden] { display: none; }
+    .app-loader[hidden] { display: none !important; }
     .loader-center { display: flex; flex-direction: column; align-items: center; gap: 14px; }
     .loader-orbit { position: relative; width: 92px; height: 92px; display: grid; place-items: center; }
     .loader-ring { position: absolute; inset: 0; width: 100%; height: 100%; animation: loaderOrbitRotate 1.6s linear infinite; }
@@ -85,6 +85,22 @@
         </div>
       </div>
     </div>
+    <script>
+      (function () {
+        var reveal = function () {
+          var app = document.getElementById('app');
+          var loader = document.getElementById('app-loader');
+          if (app) app.classList.add('is-ready');
+          if (loader && !loader.hidden) {
+            loader.classList.add('is-leaving');
+            setTimeout(function () { loader.hidden = true; }, 380);
+          }
+        };
+        window.__dismissAppLoader = reveal;
+        setTimeout(reveal, 2200);
+        window.addEventListener('error', function () { setTimeout(reveal, 300); }, { once: true });
+      })();
+    </script>
 
     <!-- Mapa principal -->
     <div id="map" aria-label="Mapa interactivo"></div>
