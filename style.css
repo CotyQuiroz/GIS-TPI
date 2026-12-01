@@ -285,7 +285,33 @@ body,
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.layers-panel::-webkit-scrollbar {
+  width: 6px;
+}
+
+.layers-panel::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.layers-panel::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 14px 0;
+}
+
+.layers-panel::-webkit-scrollbar-thumb {
+  background: rgba(39, 39, 42, 0.24);
+  border-radius: 999px;
+}
+
+.layers-panel::-webkit-scrollbar-thumb:hover {
+  background: rgba(39, 39, 42, 0.42);
 }
 
 .panel-header {
@@ -434,11 +460,10 @@ body,
 }
 
 .tab-pane {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 
 .tab-pane[hidden] {
@@ -518,49 +543,12 @@ body,
 }
 
 .legend-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
+  flex: 1 0 auto;
+  min-width: 0;
   padding: 6px 10px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.legend-list::-webkit-scrollbar,
-.query-results::-webkit-scrollbar,
-.query-group-items::-webkit-scrollbar {
-  width: 6px;
-}
-
-.legend-list::-webkit-scrollbar-button,
-.query-results::-webkit-scrollbar-button,
-.query-group-items::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.legend-list::-webkit-scrollbar-track,
-.query-results::-webkit-scrollbar-track,
-.query-group-items::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 10px 0;
-}
-
-.legend-list::-webkit-scrollbar-thumb,
-.query-results::-webkit-scrollbar-thumb,
-.query-group-items::-webkit-scrollbar-thumb {
-  background: rgba(39, 39, 42, 0.24);
-  border-radius: 999px;
-}
-
-.legend-list::-webkit-scrollbar-thumb:hover,
-.query-results::-webkit-scrollbar-thumb:hover,
-.query-group-items::-webkit-scrollbar-thumb:hover {
-  background: rgba(39, 39, 42, 0.42);
 }
 
 .legend-empty {
@@ -895,11 +883,8 @@ body,
 }
 
 .query-results {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
+  flex: 1 0 auto;
+  min-width: 0;
   padding: 6px 10px 14px;
   display: flex;
   flex-direction: column;
@@ -992,12 +977,9 @@ body,
 .query-group-items {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 6px;
   padding: 2px 7px 9px;
-  max-height: 260px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
 }
 
 .query-feature-card {
@@ -1607,46 +1589,14 @@ body,
   background: var(--accent-hover);
 }
 
-/* --- Lista general scrollable de capas --- */
+/* --- Lista general de capas --- */
 .layers-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
+  flex: 1 0 auto;
+  min-width: 0;
   padding: 6px 10px 14px;
   display: flex;
   flex-direction: column;
   gap: 7px;
-}
-
-.layers-list::-webkit-scrollbar,
-.category-items::-webkit-scrollbar {
-  width: 6px;
-}
-
-.layers-list::-webkit-scrollbar-button,
-.category-items::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.layers-list::-webkit-scrollbar-track,
-.category-items::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 10px 0;
-}
-
-.layers-list::-webkit-scrollbar-thumb,
-.category-items::-webkit-scrollbar-thumb {
-  background: rgba(39, 39, 42, 0.24);
-  border-radius: 999px;
-}
-
-.layers-list::-webkit-scrollbar-thumb:hover,
-.category-items::-webkit-scrollbar-thumb:hover {
-  background: rgba(39, 39, 42, 0.42);
 }
 
 .layers-empty {
@@ -1746,16 +1696,13 @@ body,
   display: none;
 }
 
-/* Lista interna scrollable por categoría */
+/* Lista de capas por categoría */
 .category-items {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   padding: 3px 6px 8px;
   gap: 4px;
-  max-height: 248px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
 }
 
 /* Fila individual de capa */

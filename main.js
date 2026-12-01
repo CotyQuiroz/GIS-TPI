@@ -20,6 +20,7 @@ import { setupAIAssistant } from './src/aiAssistant.js';
  * Controlador compartido para las pestañas del panel izquierdo (Capas | Leyenda | Consulta).
  */
 function setupDashboardTabs() {
+  const layersPanelEl = document.getElementById('layers-panel');
   const tabs = [
     {
       id: 'layers',
@@ -42,12 +43,16 @@ function setupDashboardTabs() {
   const listeners = new Set();
 
   function setActiveTab(tabId) {
+    const didChange = activeTab !== tabId;
     activeTab = tabId;
     for (const tab of tabs) {
       const isActive = tab.id === tabId;
       tab.btn.classList.toggle('is-active', isActive);
       tab.btn.setAttribute('aria-selected', String(isActive));
       tab.pane.hidden = !isActive;
+    }
+    if (didChange && layersPanelEl) {
+      layersPanelEl.scrollTop = 0;
     }
     for (const fn of listeners) {
       fn(tabId);

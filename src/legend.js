@@ -222,6 +222,7 @@ export function setupLegend(map, layerManager, dashboardTabs) {
   const view = map.getView();
 
   // --- Referencias al DOM ---
+  const layersPanelEl = document.getElementById('layers-panel');
   const legendBadge = document.getElementById('legend-active-badge');
   const legendListEl = document.getElementById('legend-list');
   const hudScaleEl = document.getElementById('hud-scale');
@@ -306,7 +307,7 @@ export function setupLegend(map, layerManager, dashboardTabs) {
       return;
     }
 
-    const savedScroll = legendListEl.scrollTop;
+    const savedScroll = layersPanelEl ? layersPanelEl.scrollTop : 0;
 
     if (activeLayers.length === 0) {
       legendListEl.innerHTML = '';
@@ -438,7 +439,9 @@ export function setupLegend(map, layerManager, dashboardTabs) {
 
     legendListEl.innerHTML = '';
     legendListEl.appendChild(fragment);
-    legendListEl.scrollTop = savedScroll;
+    if (layersPanelEl) {
+      layersPanelEl.scrollTop = savedScroll;
+    }
   }
 
   // Suscribirse a cambios de capas (si se recargan desde GeoServer, limpia la caché de simbología)
