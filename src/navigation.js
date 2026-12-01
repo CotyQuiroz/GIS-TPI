@@ -2,6 +2,11 @@ import {fromLonLat, toLonLat} from 'ol/proj';
 import {ScaleLine, OverviewMap} from 'ol/control';
 import {DragPan, DragZoom, DoubleClickZoom} from 'ol/interaction';
 import {always} from 'ol/events/condition';
+import VectorLayer from 'ol/layer/Vector';
+import VectorSource from 'ol/source/Vector';
+import Feature from 'ol/Feature';
+import Point from 'ol/geom/Point';
+import {Style, Fill, Stroke, Circle as CircleStyle} from 'ol/style';
 import {INITIAL_VIEW} from './config.js';
 import {createCleanOsmLayer} from './cleanOsmLayer.js';
 
@@ -24,6 +29,33 @@ export function setupNavigation(map) {
   const mapElement = map.getTargetElement();
   const appElement = document.getElementById('app');
 
+  const locationMarkerSource = new VectorSource();
+  const locationMarkerLayer = new VectorLayer({
+    source: locationMarkerSource,
+    zIndex: 97,
+    style: [
+      new Style({
+        image: new CircleStyle({
+          radius: 10,
+          fill: new Fill({color: 'rgba(37, 99, 235, 0.18)'}),
+          stroke: new Stroke({color: '#2563eb', width: 2}),
+        }),
+      }),
+      new Style({
+        image: new CircleStyle({
+          radius: 4,
+          fill: new Fill({color: '#2563eb'}),
+          stroke: new Stroke({color: '#ffffff', width: 1.5}),
+        }),
+      }),
+    ],
+  });
+  map.addLayer(locationMarkerLayer);
+
+  let locationCapture = null;
+  let locationRequestId = 0;
+  const locationCaptureListeners = new Set();
+
   // --- Referencias al DOM ---
   const btnPan = document.getElementById('btn-pan');
   const btnZoomBox = document.getElementById('btn-zoom-box');
@@ -33,6 +65,7 @@ export function setupNavigation(map) {
   const btnPrev = document.getElementById('btn-prev');
   const btnNext = document.getElementById('btn-next');
   const btnLocate = document.getElementById('btn-locate');
+  const btnClearLocation = document.getElementById('btn-clear-location');
   const btnNorth = document.getElementById('btn-north');
   const compassIcon = document.getElementById('compass-icon');
   const btnFullscreen = document.getElementById('btn-fullscreen');
@@ -53,6 +86,20 @@ export function setupNavigation(map) {
     toastTimeout = setTimeout(() => {
       toastEl.classList.remove('is-visible');
     }, 2400);
+  }
+
+  function notifyLocationCapture() {
+    for (const listener of locationCaptureListeners) {
+      listener();
+    }
+  }
+
+  function clearLocationCapture() {
+    locationCapture = null;
+    locationMarkerSource.clear();
+    locationMarkerLayer.setVisible(true);
+    btnClearLocation.hidden = true;
+    notifyLocationCapture();
   }
 
   // --- Controles de OpenLayers (Escala gráfica + Mapa de referencia) ---
@@ -383,6 +430,20 @@ export function setupNavigation(map) {
 
   // --- Mi ubicación (Geolocalización) ---
   btnLocate.addEventListener('click', () => {
+    const requestId = ++locationRequestId;
+    const capturedAt = new Date();
+    const capturedAtLabel = new Intl.DateTimeFormat('es-AR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).format(capturedAt);
+
+    clearLocationCapture();
+
     if (!navigator.geolocation) {
       showToast('Tu navegador no soporta geolocalización');
       return;
@@ -391,21 +452,52 @@ export function setupNavigation(map) {
     btnLocate.classList.add('is-loading');
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (requestId !== locationRequestId) return;
+
         btnLocate.classList.remove('is-loading');
         const {longitude, latitude} = position.coords;
+        if (
+          !Number.isFinite(longitude) ||
+          !Number.isFinite(latitude) ||
+          longitude < -180 ||
+          longitude > 180 ||
+          latitude < -90 ||
+          latitude > 90
+        ) {
+          showToast('No se pudo obtener una ubicación válida');
+          return;
+        }
+
+        const coordinates = [longitude, latitude];
+        locationCapture = {coordinates, capturedAt: capturedAtLabel};
+        locationMarkerSource.addFeature(
+          new Feature(new Point(fromLonLat(coordinates)))
+        );
+        btnClearLocation.hidden = false;
+        notifyLocationCapture();
+
         view.animate({
-          center: fromLonLat([longitude, latitude]),
+          center: fromLonLat(coordinates),
           zoom: Math.max(view.getZoom() || 12, 14),
           duration: 600,
         });
         showToast('Centrado en tu ubicación actual');
       },
       () => {
+        if (requestId !== locationRequestId) return;
+
         btnLocate.classList.remove('is-loading');
         showToast('No se pudo obtener tu ubicación (verificá los permisos)');
       },
       {enableHighAccuracy: true, timeout: 8000}
     );
+  });
+
+  btnClearLocation.addEventListener('click', () => {
+    locationRequestId += 1;
+    btnLocate.classList.remove('is-loading');
+    clearLocationCapture();
+    showToast('Marcador de ubicación quitado');
   });
 
   // --- Pantalla completa ---
@@ -447,6 +539,18 @@ export function setupNavigation(map) {
     getMode: () => currentMode,
     setMode: setNavigationMode,
     showToast,
+    getLocationCapture: () =>
+      locationCapture
+        ? {
+            coordinates: [...locationCapture.coordinates],
+            capturedAt: locationCapture.capturedAt,
+          }
+        : null,
+    setLocationMarkerVisible: (visible) => locationMarkerLayer.setVisible(visible),
+    onLocationCapture: (fn) => {
+      locationCaptureListeners.add(fn);
+      return () => locationCaptureListeners.delete(fn);
+    },
     onModeChange: (fn) => {
       modeListeners.add(fn);
       return () => modeListeners.delete(fn);
