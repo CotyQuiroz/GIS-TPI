@@ -3,11 +3,15 @@ import VectorSource from 'ol/source/Vector';
 import GeoJSON from 'ol/format/GeoJSON';
 import {transformExtent} from 'ol/proj';
 import {createEmpty, extend as extendExtent, isEmpty as isExtentEmpty} from 'ol/extent';
-import {Style, Stroke, Fill, Circle as CircleStyle} from 'ol/style';
+import Feature from 'ol/Feature';
+import Point from 'ol/geom/Point';
+import {Style, Stroke, Fill, Circle as CircleStyle, Text} from 'ol/style';
 
 import {GEOSERVER_CONFIG} from './config.js';
 import {ALLOWED_LAYERS, translateQueryToSpatialPlan} from '../aiQuery.js';
 import {animatePanel} from './panelMotion.js';
+import {clusterByPartition, COUNTRY_LEVEL_ABOVE_SCALE} from './pointCluster.js';
+import {getMapScaleDenominator} from './legend.js';
 
 const CATEGORY_COLORS = ['#e11d48', '#2563eb', '#16a34a', '#f59e0b', '#9333ea', '#0891b2', '#ea580c', '#db2777', '#65a30d', '#4f46e5'];
 const categoryColorMap = new Map();
@@ -41,6 +45,52 @@ function getCategoryStyles(name) {
   return categoryStyleCache.get(color);
 }
 const MAX_AI_WFS_FEATURES = 600;
+
+// Agrupación de resultados puntuales de la IA: si una consulta devuelve muchos puntos se muestran
+// en burbujas (sin mezclar capas distintas) que se van abriendo al acercarse, igual que las capas.
+const AI_CLUSTER_MIN_POINTS = 150;
+const AI_CLUSTER_PX = 55;
+const AI_SEPARATE_AT_SCALE = 20000;
+const clusterStyleCache = new Map();
+
+function getAiClusterStyle(name, count) {
+  const color = colorForCategory(name);
+  const label = count >= 1000 ? `${(count / 1000).toFixed(count >= 10000 ? 0 : 1)}k` : String(count);
+  const radius = Math.round(Math.min(30, 12 + Math.log10(count) * 6));
+  const key = `${color}|${label}|${radius}`;
+  if (!clusterStyleCache.has(key)) {
+    clusterStyleCache.set(
+      key,
+      new Style({
+        image: new CircleStyle({
+          radius,
+          fill: new Fill({color: hexToRgba(color, 0.88)}),
+          stroke: new Stroke({color: '#ffffff', width: 3}),
+        }),
+        text: new Text({
+          text: label,
+          font: '700 12px Inter, system-ui, sans-serif',
+          fill: new Fill({color: '#ffffff'}),
+          stroke: new Stroke({color, width: 2}),
+        }),
+      })
+    );
+  }
+  return clusterStyleCache.get(key);
+}
+
+/** Coordenada de un elemento puntual (Point o MultiPoint), o null si es línea/polígono. */
+function getPointCoordinate(feature) {
+  const geom = feature.getGeometry();
+  if (!geom) return null;
+  const type = geom.getType();
+  if (type === 'Point') return geom.getCoordinates();
+  if (type === 'MultiPoint') {
+    const coords = geom.getCoordinates();
+    return coords.length > 0 ? coords[0] : null;
+  }
+  return null;
+}
 
 const HEAVY_WMS_ONLY_WHEN_INCLUDE = new Set([
   'red_vial',
@@ -128,6 +178,117 @@ export function setupAIAssistant(map, layerManager, navController) {
   });
   map.addLayer(aiHighlightLayer);
 
+  // --- Capa vectorial 3: Resultados puntuales numerosos, agrupados en burbujas ---
+  // Marcada como isPointClusterLayer para reutilizar el cursor y el clic de acercamiento de pointCluster.js
+  const aiClusterSource = new VectorSource();
+  const aiClusterLayer = new VectorLayer({
+    source: aiClusterSource,
+    zIndex: 97,
+    properties: {isPointClusterLayer: true},
+    style: (feature) =>
+      feature.get('isProvinceBadge')
+        ? getAiClusterStyle(feature.get('capa'), feature.get('clusterCount') || 0)
+        : getCategoryStyles(feature.get('capa')),
+  });
+  map.addLayer(aiClusterLayer);
+
+  /** @type {Array<{feature: any, x: number, y: number, part: string}>} */
+  let aiPointEntries = [];
+
+  function renderAiClusters() {
+    aiClusterSource.clear();
+    if (aiPointEntries.length === 0) return;
+    const scale = getMapScaleDenominator(map);
+    const resolution = view.getResolution();
+    if (!resolution || scale === null || scale <= AI_SEPARATE_AT_SCALE) {
+      aiClusterSource.addFeatures(aiPointEntries.map((e) => e.feature));
+      return;
+    }
+    const order = aiPointEntries.map((_, i) => i);
+    let clusters;
+    if (scale > COUNTRY_LEVEL_ABOVE_SCALE) {
+      // Nivel país (igual que las capas): una sola burbuja por tipo de resultado
+      const byPart = new Map();
+      for (const i of order) {
+        const part = aiPointEntries[i].part;
+        if (byPart.has(part)) byPart.get(part).push(i);
+        else byPart.set(part, [i]);
+      }
+      clusters = [...byPart.values()];
+    } else {
+      clusters = clusterByPartition(
+        order,
+        (i) => aiPointEntries[i].x,
+        (i) => aiPointEntries[i].y,
+        (i) => aiPointEntries[i].part,
+        resolution,
+        AI_CLUSTER_PX
+      );
+    }
+    const out = [];
+    for (const members of clusters) {
+      if (members.length === 1) {
+        out.push(aiPointEntries[members[0]].feature);
+        continue;
+      }
+      let sx = 0;
+      let sy = 0;
+      const ext = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const i of members) {
+        const {x, y} = aiPointEntries[i];
+        sx += x;
+        sy += y;
+        if (x < ext[0]) ext[0] = x;
+        if (y < ext[1]) ext[1] = y;
+        if (x > ext[2]) ext[2] = x;
+        if (y > ext[3]) ext[3] = y;
+      }
+      const badge = new Feature({geometry: new Point([sx / members.length, sy / members.length])});
+      badge.set('isProvinceBadge', true, true);
+      badge.set('clusterCount', members.length, true);
+      badge.set('provinceExtent', ext, true);
+      badge.set('capa', aiPointEntries[members[0]].part, true);
+      out.push(badge);
+    }
+    aiClusterSource.addFeatures(out);
+  }
+
+  /** Agrega resultados al mapa: los puntos se agrupan si son muchos; líneas y polígonos se resaltan igual que antes. */
+  function addHighlightFeatures(features) {
+    const points = [];
+    const others = [];
+    for (const f of features) {
+      const c = getPointCoordinate(f);
+      if (c) points.push({feature: f, x: c[0], y: c[1], part: String(f.get('capa') ?? '')});
+      else others.push(f);
+    }
+    if (aiPointEntries.length + points.length >= AI_CLUSTER_MIN_POINTS) {
+      // Si ya había puntos sueltos resaltados de esta misma consulta, pasan también al agrupamiento
+      for (const f of aiHighlightSource.getFeatures()) {
+        const c = getPointCoordinate(f);
+        if (c) {
+          aiHighlightSource.removeFeature(f);
+          aiPointEntries.push({feature: f, x: c[0], y: c[1], part: String(f.get('capa') ?? '')});
+        }
+      }
+      aiPointEntries = aiPointEntries.concat(points);
+      if (others.length) aiHighlightSource.addFeatures(others);
+      renderAiClusters();
+    } else {
+      aiHighlightSource.addFeatures(features);
+    }
+  }
+
+  function clearHighlights() {
+    aiHighlightSource.clear();
+    aiPointEntries = [];
+    aiClusterSource.clear();
+  }
+
+  map.on('moveend', () => {
+    if (aiPointEntries.length > 0) renderAiClusters();
+  });
+
   // --- Estado ---
   /** @type {Array<{role: 'user' | 'model', text: string}>} */
   const chatHistory = [];
@@ -152,6 +313,7 @@ export function setupAIAssistant(map, layerManager, navController) {
   function updateClearVisibility() {
     const hasHighlights =
       aiHighlightSource.getFeatures().length > 0 ||
+      aiPointEntries.length > 0 ||
       aiContextSource.getFeatures().length > 0;
     const hasMessages = chatHistory.length > 0;
     aiClearBtn.hidden = !hasHighlights && !hasMessages;
@@ -546,7 +708,7 @@ export function setupAIAssistant(map, layerManager, navController) {
     }
 
     if (features.length > 0) {
-      aiHighlightSource.addFeatures(features);
+      addHighlightFeatures(features);
       for (const f of features) {
         const g = f.getGeometry();
         if (g) extendExtent(combinedExtent, g.getExtent());
@@ -625,10 +787,14 @@ export function setupAIAssistant(map, layerManager, navController) {
 
       const managed = layerManager.getLayers().find((l) => l.id === shortId);
       if (isInclude) {
-        if (managed && q.activate_layer !== false) {
+        const activated = Boolean(managed) && q.activate_layer !== false;
+        if (activated) {
           layerManager.setLayerVisible(shortId, true);
         }
-        if (HEAVY_WMS_ONLY_WHEN_INCLUDE.has(shortId)) {
+        // Capa de puntos completa: ya se muestra con sus propias burbujas de agrupación, así que no
+        // se descargan ni se dibujan todos sus puntos sueltos encima.
+        const clusteredLayer = activated && Boolean(layerManager.isClusteredPointLayer?.(shortId));
+        if (HEAVY_WMS_ONLY_WHEN_INCLUDE.has(shortId) || clusteredLayer) {
           activatedOnlyCount += 1;
           if (managed?.bbox?.length === 4) {
             const layerExt = transformExtent(
@@ -638,7 +804,11 @@ export function setupAIAssistant(map, layerManager, navController) {
             );
             extendExtent(combinedExtent, layerExt);
           }
-          auditParts.push(`Capa: <code>${escapeHtml(qualified)}</code> · Filtro: <code>INCLUDE</code> (WMS activo)`);
+          auditParts.push(
+            `Capa: <code>${escapeHtml(qualified)}</code> · Filtro: <code>INCLUDE</code> ${
+              clusteredLayer ? '(capa activada, agrupada en burbujas)' : '(WMS activo)'
+            }`
+          );
           continue;
         }
       }
@@ -653,7 +823,7 @@ export function setupAIAssistant(map, layerManager, navController) {
 
       if (features.length > 0) {
         for (const f of features) f.set('capa', shortId);
-        aiHighlightSource.addFeatures(features);
+        addHighlightFeatures(features);
         for (const f of features) {
           const g = f.getGeometry();
           if (g) extendExtent(combinedExtent, g.getExtent());
@@ -686,7 +856,7 @@ export function setupAIAssistant(map, layerManager, navController) {
       return await executeWfsPlanOnce(plan);
     } catch (wfsErr) {
       // Auto-corrección si GeoServer rechaza el CQL o la capa
-      aiHighlightSource.clear();
+      clearHighlights();
       const repairPrompt = `El filtro WFS anterior para "${originalQuestion}" falló con este error: "${wfsErr.message}". Corregí el nombre de capa o la sintaxis ECQL usando únicamente capas y columnas reales del esquema.`;
       const repaired = await translateQueryToSpatialPlan(repairPrompt, [
         ...chatHistory,
@@ -721,7 +891,7 @@ export function setupAIAssistant(map, layerManager, navController) {
     try {
       const initialPlan = await translateQueryToSpatialPlan(question, chatHistory);
 
-      aiHighlightSource.clear();
+      clearHighlights();
       aiContextSource.clear();
 
       const outcome =
@@ -817,7 +987,7 @@ export function setupAIAssistant(map, layerManager, navController) {
   });
 
   aiClearBtn.addEventListener('click', () => {
-    aiHighlightSource.clear();
+    clearHighlights();
     aiContextSource.clear();
     chatHistory.length = 0;
     lastMatchedExtent = null;

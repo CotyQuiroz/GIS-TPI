@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import {defineConfig, loadEnv} from 'vite';
 import pg from 'pg';
 
@@ -430,6 +432,7 @@ function postgisBackendPlugin(env) {
       // 1. Verificar si TPI:puntos_interes ya existe en GeoServer
       const checkRes = await fetch(`${gsRestUrl}/layers/TPI:puntos_interes.json`, {
         headers: {Authorization: gsAuth, Accept: 'application/json'},
+        signal: AbortSignal.timeout(3000),
       });
       if (checkRes.ok) {
         geoServerPublished = true;
@@ -826,6 +829,55 @@ function postgisBackendPlugin(env) {
       }
     });
 
+    // --- Localidades en formato compacto para el agrupamiento jerárquico de puntos (pointCluster.js) ---
+    // Coordenadas EPSG:3857 redondeadas al metro + índice de provincia, ordenadas por población
+    // (las más pobladas primero). Pesa ~10 veces menos que el GeoJSON equivalente por WFS.
+    let localitiesCompactCache = null;
+    middlewares.use('/api/localities-compact', async (req, res) => {
+      if (req.method !== 'GET') {
+        sendJson(res, 405, {error: 'Method not allowed'});
+        return;
+      }
+      try {
+        if (!localitiesCompactCache) {
+          const pool = await getReadyPool();
+          const {rows} = await pool.query(`
+            SELECT
+              round(ST_X(ST_Transform(geom, 3857)))::int AS x,
+              round(ST_Y(ST_Transform(geom, 3857)))::int AS y,
+              coalesce(nullif(trim(provincia), ''), 'Sin provincia') AS provincia,
+              coalesce(trim(nombre), '') AS nombre
+            FROM public.localidades
+            WHERE geom IS NOT NULL
+            ORDER BY coalesce(canthab, 0) DESC, id
+          `);
+          const provNames = [];
+          const provIndex = new Map();
+          const x = new Array(rows.length);
+          const y = new Array(rows.length);
+          const p = new Array(rows.length);
+          const n = new Array(rows.length);
+          rows.forEach((r, i) => {
+            n[i] = r.nombre;
+            if (!provIndex.has(r.provincia)) {
+              provIndex.set(r.provincia, provNames.length);
+              provNames.push(r.provincia);
+            }
+            x[i] = r.x;
+            y[i] = r.y;
+            p[i] = provIndex.get(r.provincia);
+          });
+          localitiesCompactCache = JSON.stringify({provincias: provNames, x, y, p, n});
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(localitiesCompactCache);
+      } catch (err) {
+        sendJson(res, 500, {error: err.message || 'Error al leer las localidades.'});
+      }
+    });
+
     // --- Stream binario Float32 (EPSG:3857) ultrarrápido de coordenadas puntuales ---
     middlewares.use('/api/layer-points', async (req, res) => {
       if (req.method !== 'GET') {
@@ -981,8 +1033,12 @@ export default defineConfig(({mode}) => {
   const env = loadEnv(mode, process.cwd(), '');
 
   return {
+    cacheDir: path.join(os.tmpdir(), 'gis-tpi-vite-cache'),
     plugins: [postgisBackendPlugin(env)],
     server: {
+      warmup: {
+        clientFiles: ['./main.js', './src/*.js', './aiQuery.js'],
+      },
       proxy: {
         '/geoserver-wfst': {
           target: 'http://localhost:8080',
