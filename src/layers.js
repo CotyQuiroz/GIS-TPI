@@ -15,6 +15,8 @@ import {createPointClusterManager} from './pointCluster.js';
 const WMS_IMAGE_RATIO = 1.4;
 // Espera para juntar en un solo pedido varios cambios de capas seguidos
 const COMPOSITE_DEBOUNCE_MS = 180;
+// Ventana para distinguir clic simple de doble clic sobre el nombre de una capa de puntos
+const NAME_DOUBLE_CLICK_MS = 260;
 
 /**
  * Configura el gestor de capas base + renderizado optimizado de capas WMS desde GeoServer (PostGIS):
@@ -127,6 +129,7 @@ export function setupLayers(map, navController = null) {
   let isPanelHidden = window.innerWidth < 820;
   let lastCompositeParam = '';
   let cacheBustToken = 0;
+  let nameClickTimer = null;
   const collapsedCategories = new Set();
   const hiddenLayerIds = new Set([GEOSERVER_CONFIG.editableLayer]);
   const listeners = new Set();
@@ -495,6 +498,31 @@ export function setupLayers(map, navController = null) {
         nameSpan.className = 'layer-name';
         nameSpan.textContent = item.label;
 
+        // Capas de puntos agrupados: doble clic en el nombre → ir a la escala donde se separan.
+        // El clic simple sobre el nombre espera un instante (por si llega el segundo clic) antes de
+        // prender/apagar la capa; el interruptor sigue respondiendo al instante.
+        if (pointClusterManager.shouldClusterLayer(item.id) && item.id !== GEOSERVER_CONFIG.editableLayer) {
+          nameSpan.title = 'Doble clic: ir a la escala donde se ven todos los puntos separados';
+          nameSpan.addEventListener('click', (event) => {
+            event.preventDefault();
+            if (nameClickTimer) {
+              clearTimeout(nameClickTimer);
+              nameClickTimer = null;
+              if (!item.visible) {
+                item.olLayer.setVisible(true);
+                renderLayersList();
+                notifyListeners(false);
+              }
+              pointClusterManager.zoomToSeparation(item.id);
+              return;
+            }
+            nameClickTimer = setTimeout(() => {
+              nameClickTimer = null;
+              checkbox.click();
+            }, NAME_DOUBLE_CLICK_MS);
+          });
+        }
+
         labelBtn.append(checkbox, switchTrack, swatch, nameSpan);
         mainEl.appendChild(labelBtn);
 
@@ -770,6 +798,9 @@ export function setupLayers(map, navController = null) {
     getLayers: () => getListedLayers(),
     getActiveLayers: () => getListedLayers().filter((item) => item.visible),
     isPanelOpen: () => !isPanelHidden,
+    /** true si la capa se dibuja con burbujas de agrupación (capas de puntos, salvo la editable) */
+    isClusteredPointLayer: (id) =>
+      id !== GEOSERVER_CONFIG.editableLayer && pointClusterManager.shouldClusterLayer(id),
     openPanel: () => {
       if (isPanelHidden) {
         applyPanelState(false, true);

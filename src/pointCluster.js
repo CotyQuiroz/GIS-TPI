@@ -3,7 +3,7 @@ import VectorSource from 'ol/source/Vector';
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import GeoJSON from 'ol/format/GeoJSON';
-import { fromLonLat } from 'ol/proj';
+import { fromLonLat, getPointResolution } from 'ol/proj';
 import {
   Style,
   Fill,
@@ -141,10 +141,16 @@ const LOCALITY_LAYER_ID = 'localidades';
 // Los niveles se definen por ESCALA (el mismo denominador 1:N que muestra la barra inferior),
 // así lo que se ve en pantalla coincide con estos valores.
 //
+// Todas las capas agrupadas:
+// - escala mayor a COUNTRY_LEVEL_ABOVE_SCALE: UNA sola burbuja por capa en el centro de Argentina
+//   (si hay varias capas, cada una en su lugar alrededor del centro, sin mezclarse)
+//
 // Localidades:
 // - escala mayor a PROVINCE_LEVEL_ABOVE_SCALE: UNA burbuja por provincia
 // - entre ambos valores: grupos por cercanía, cada vez más chicos al acercarse (sin mezclar provincias)
 // - desde LOCALITY_SEPARATE_AT_SCALE: todas las localidades separadas
+export const COUNTRY_LEVEL_ABOVE_SCALE = 15000000;
+const ARGENTINA_CENTER = fromLonLat([-64.5, -37.5]);
 const PROVINCE_LEVEL_ABOVE_SCALE = 8000000;
 const LOCALITY_SEPARATE_AT_SCALE = 666000;
 
@@ -156,6 +162,8 @@ const LOCALITY_SEPARATE_AT_SCALE = 666000;
 const CHILD_SHOW_AT_SCALE = LOCALITY_SEPARATE_AT_SCALE;
 const CHILD_LOCALITY_LEVEL_ABOVE_SCALE = 170000;
 const CHILD_SEPARATE_AT_SCALE = 2500;
+// Tamaño de píxel estándar OGC (el mismo que usa getMapScaleDenominator para la escala de la barra)
+const OGC_PIXEL_SIZE_METERS = 0.00028;
 
 /**
  * Agrupa índices de puntos por cercanía en pantalla SIN mezclar particiones.
@@ -759,14 +767,21 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
         extent: p.extent,
       }));
     } else {
+      // Sin resumen de PostGIS: se agrupa por la provincia de cada punto (para las demás capas,
+      // la provincia de su localidad más cercana)
+      const isLocalityLayer = entry.id === LOCALITY_LAYER_ID;
+      const localityIdx = isLocalityLayer ? null : getLocalityIndexForEntry(entry);
+      const total = isLocalityLayer ? localities.xs.length : entry.coords.length >>> 1;
       const byProv = new Map();
-      for (let i = 0; i < localities.xs.length; i++) {
-        const x = localities.xs[i];
-        const y = localities.ys[i];
-        let acc = byProv.get(localities.prov[i]);
+      for (let i = 0; i < total; i++) {
+        const x = isLocalityLayer ? localities.xs[i] : entry.coords[i * 2];
+        const y = isLocalityLayer ? localities.ys[i] : entry.coords[i * 2 + 1];
+        const provId = isLocalityLayer ? localities.prov[i] : localities.prov[localityIdx[i]];
+        if (provId === undefined) continue;
+        let acc = byProv.get(provId);
         if (!acc) {
           acc = {sx: 0, sy: 0, count: 0, extent: [Infinity, Infinity, -Infinity, -Infinity]};
-          byProv.set(localities.prov[i], acc);
+          byProv.set(provId, acc);
         }
         acc.sx += x;
         acc.sy += y;
@@ -822,6 +837,35 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
   }
 
   /**
+   * Nivel país: una sola burbuja con el total de elementos de la capa, en el centro de Argentina.
+   * Al hacer clic acerca a la extensión de todos sus puntos (y pasa al nivel por provincia).
+   */
+  function buildCountryBadge(entry) {
+    const isLocalityLayer = entry.id === LOCALITY_LAYER_ID;
+    const total = isLocalityLayer ? localities.xs.length : entry.coords.length >>> 1;
+    if (total === 0) return [];
+    if (!entry.countryExtent || entry.countryExtentFor !== entry.coords) {
+      const ext = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < total; i++) {
+        const x = isLocalityLayer ? localities.xs[i] : entry.coords[i * 2];
+        const y = isLocalityLayer ? localities.ys[i] : entry.coords[i * 2 + 1];
+        if (x < ext[0]) ext[0] = x;
+        if (y < ext[1]) ext[1] = y;
+        if (x > ext[2]) ext[2] = x;
+        if (y > ext[3]) ext[3] = y;
+      }
+      entry.countryExtent = ext;
+      entry.countryExtentFor = entry.coords;
+    }
+    const feat = new Feature(new Point([...ARGENTINA_CENTER]));
+    feat.set('isProvinceBadge', true, true);
+    feat.set('clusterCount', total, true);
+    feat.set('provinceExtent', entry.countryExtent, true);
+    feat.set('layerId', entry.id, true);
+    return [feat];
+  }
+
+  /**
    * Recalcula los grupos de todas las capas puntuales visibles:
    * 1) Localidades agrupadas por cercanía sin mezclar provincias.
    * 2) Demás capas: cada punto pertenece a su localidad más cercana; solo se muestran los puntos cuya
@@ -859,6 +903,7 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
     //    Con el zoom alejado se resumen en una burbuja por provincia (y ningún edificio se muestra);
     //    al acercarse se dividen por cercanía, siempre dentro de su provincia.
     const scale = getMapScaleDenominator(map) ?? Infinity;
+    const countryLevel = scale > COUNTRY_LEVEL_ABOVE_SCALE;
     const provinceLevel = scale > PROVINCE_LEVEL_ABOVE_SCALE;
     const locX = (i) => localities.xs[i];
     const locY = (i) => localities.ys[i];
@@ -892,7 +937,9 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
       if (entry.id === GEOSERVER_CONFIG.editableLayer) {
         features = extractIndividualViewportPoints(entry.coords, entry.pointColors, rawExtent, resolution);
       } else if (entry.id === LOCALITY_LAYER_ID) {
-        if (provinceLevel) {
+        if (countryLevel) {
+          features = buildCountryBadge(entry);
+        } else if (provinceLevel) {
           features = buildProvinceBadges(entry, resolution);
         } else {
           const visibleClusters = locClusters.filter((members) => {
@@ -913,13 +960,48 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
     }
 
     // 2) Demás capas de puntos (edificios, escuelas, puentes...): cada capa se agrupa POR SEPARADO
-    //    (nunca se mezclan tipos) y siempre dentro de su localidad (la más cercana).
-    //    Para que las burbujas de distintas capas en un mismo lugar no se encimen, cada capa ocupa
-    //    una posición fija en un círculo alrededor del centro del grupo.
+    //    (nunca se mezclan tipos). Para que las burbujas de distintas capas en un mismo lugar no se
+    //    encimen, cada capa ocupa una posición fija en un círculo alrededor del centro del grupo.
+    //    - Con Localidades encendida: aparecen cuando las localidades se separan, agrupadas por localidad.
+    //    - Sin Localidades: se comportan como ellas (burbuja por provincia → grupos cada vez más chicos
+    //      sin mezclar provincias → puntos sueltos).
+    const localitiesActive = activeEntries.some((entry) => entry.id === LOCALITY_LAYER_ID);
     const sortedChildren = [...childEntries].sort((a, b) => a.zIndex - b.zIndex || a.id.localeCompare(b.id));
+    const applySlotOffset = (features, slot) => {
+      if (sortedChildren.length < 2) return;
+      const [ox, oy] = layerSlotOffset(slot, sortedChildren.length, resolution, countryLevel);
+      for (const feat of features) {
+        if (feat.get('isProvinceBadge')) feat.getGeometry().translate(ox, oy);
+      }
+    };
+
     sortedChildren.forEach((entry, slot) => {
       let features = [];
-      if (scale <= CHILD_SHOW_AT_SCALE) {
+      if (!localitiesActive) {
+        if (countryLevel) {
+          // Una sola burbuja (de esta capa) en el centro del país
+          features = buildCountryBadge(entry);
+        } else if (provinceLevel) {
+          // Una burbuja por provincia (de esta capa)
+          features = buildProvinceBadges(entry, resolution);
+        } else {
+          const localityIdx = getLocalityIndexForEntry(entry);
+          const getX = (i) => entry.coords[i * 2];
+          const getY = (i) => entry.coords[i * 2 + 1];
+          const provOf = (i) => (localityIdx[i] >= 0 ? localities.prov[localityIdx[i]] : -1);
+          const candidates = [];
+          const total = entry.coords.length >>> 1;
+          for (let i = 0; i < total; i++) {
+            if (inView(getX(i), getY(i))) candidates.push(i);
+          }
+          const clusters =
+            scale <= CHILD_SEPARATE_AT_SCALE
+              ? candidates.map((i) => [i])
+              : clusterByPartition(candidates, getX, getY, provOf, resolution, CHILD_CLUSTER_PX);
+          features = buildClusterFeatures(entry, clusters, getX, getY);
+        }
+        applySlotOffset(features, slot);
+      } else if (scale <= CHILD_SHOW_AT_SCALE) {
         const localityIdx = getLocalityIndexForEntry(entry);
         const getX = (i) => entry.coords[i * 2];
         const getY = (i) => entry.coords[i * 2 + 1];
@@ -950,13 +1032,7 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
           clusters = clusterByPartition(candidates, getX, getY, (i) => localityIdx[i], resolution, CHILD_CLUSTER_PX);
         }
         features = buildClusterFeatures(entry, clusters, getX, getY);
-
-        if (sortedChildren.length > 1) {
-          const [ox, oy] = layerSlotOffset(slot, sortedChildren.length, resolution);
-          for (const feat of features) {
-            if (feat.get('isProvinceBadge')) feat.getGeometry().translate(ox, oy);
-          }
-        }
+        applySlotOffset(features, slot);
       }
       entry.source.clear(true);
       entry.source.addFeatures(features);
@@ -968,12 +1044,15 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
    * Desplazamiento (en metros del mapa) de las burbujas de una capa según su posición entre las capas
    * activas: hasta 8 capas en un primer anillo y las siguientes en anillos más grandes.
    */
-  function layerSlotOffset(slot, totalSlots, resolution) {
+  function layerSlotOffset(slot, totalSlots, resolution, largeBadges = false) {
     const perRing = 8;
     const ring = Math.floor(slot / perRing);
     const inRing = Math.min(perRing, totalSlots - ring * perRing);
     const angle = ((slot % perRing) / inRing) * 2 * Math.PI - Math.PI / 2;
-    const radiusPx = 26 + ring * 24;
+    // A nivel país las burbujas son grandes (radio ~28 px): el anillo se agranda para que no se pisen
+    const radiusPx = largeBadges
+      ? Math.max(40, 31 / Math.sin(Math.PI / Math.max(2, inRing))) + ring * 64
+      : 26 + ring * 24;
     return [Math.cos(angle) * radiusPx * resolution, Math.sin(angle) * radiusPx * resolution];
   }
 
@@ -1066,6 +1145,58 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
   });
 
                 return {
+                  /**
+                   * Lleva el mapa a la escala donde los puntos de la capa se ven todos separados,
+                   * centrado en el punto de esa capa más cercano a lo que se está mirando.
+                   * @returns {Promise<boolean>} false si la capa no es de puntos agrupados
+                   */
+                  async zoomToSeparation(layerId) {
+                    if (!pointLayerIds.has(layerId) || layerId === GEOSERVER_CONFIG.editableLayer) {
+                      return false;
+                    }
+                    const entry = entries.get(layerId);
+                    if (entry && entry.loadingPromise) {
+                      await entry.loadingPromise;
+                    }
+
+                    const isLocalityLayer = layerId === LOCALITY_LAYER_ID;
+                    const targetScale = isLocalityLayer ? LOCALITY_SEPARATE_AT_SCALE : CHILD_SEPARATE_AT_SCALE;
+
+                    // Centro: el punto de la capa más cercano al centro actual (para no caer en una zona vacía)
+                    let center = view.getCenter();
+                    let coords = entry && entry.coords;
+                    if (isLocalityLayer && localities) {
+                      coords = null;
+                      let best = Infinity;
+                      for (let i = 0; i < localities.xs.length; i++) {
+                        const d2 = (localities.xs[i] - center[0]) ** 2 + (localities.ys[i] - center[1]) ** 2;
+                        if (d2 < best) {
+                          best = d2;
+                          center = [localities.xs[i], localities.ys[i]];
+                        }
+                      }
+                    }
+                    if (coords && coords.length >= 2) {
+                      const [cx, cy] = center;
+                      let best = Infinity;
+                      let target = center;
+                      for (let i = 0; i < coords.length; i += 2) {
+                        const d2 = (coords[i] - cx) ** 2 + (coords[i + 1] - cy) ** 2;
+                        if (d2 < best) {
+                          best = d2;
+                          target = [coords[i], coords[i + 1]];
+                        }
+                      }
+                      center = target;
+                    }
+
+                    // Resolución que corresponde a esa escala en esta latitud (algo más cerca para pasar el umbral)
+                    const metersPerUnit = getPointResolution(view.getProjection(), 1, center, 'm');
+                    const resolution = ((targetScale * OGC_PIXEL_SIZE_METERS) / metersPerUnit) * 0.95;
+                    view.animate({center, resolution, duration: 700});
+                    return true;
+                  },
+
                   shouldClusterLayer(layerId) {
                     if (!pointLayerIds.has(layerId)) return false;
                     const entry = entries.get(layerId);
