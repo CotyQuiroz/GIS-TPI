@@ -3479,6 +3479,10 @@ body,
   transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
 }
 
+.nav-btn[hidden] {
+  display: none;
+}
+
 .nav-btn svg {
   width: 16px;
   height: 16px;

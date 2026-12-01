@@ -61,7 +61,15 @@ async function detectProvinceAtLonLat(lon, lat) {
  *
  * @param {import('ol/Map').default} map
  * @param {{ getLayers: () => any[], setLayerListed: (id: string, listed: boolean) => void, setLayerVisible: (id: string, visible: boolean) => void, refreshLayer: (id: string) => void, reload: () => Promise<void> }} layerManager
- * @param {{ getMode: () => string, setMode: (mode: string, notify?: boolean) => void, showToast: (msg: string) => void, onModeChange: (fn: (mode: string) => void) => void }} navController
+ * @param {{
+ *   getMode: () => string,
+ *   setMode: (mode: string, notify?: boolean) => void,
+ *   showToast: (msg: string) => void,
+ *   getLocationCapture: () => {coordinates: [number, number], capturedAt: string} | null,
+ *   setLocationMarkerVisible: (visible: boolean) => void,
+ *   onLocationCapture: (fn: () => void) => () => void,
+ *   onModeChange: (fn: (mode: string) => void) => void
+ * }} navController
  */
 export function setupFeatureEditor(map, layerManager, navController) {
   const view = map.getView();
@@ -149,6 +157,61 @@ export function setupFeatureEditor(map, layerManager, navController) {
     editorFeedback.classList.toggle('is-error', isError);
   }
 
+  function locationsMatch(first, second) {
+    return (
+      Math.abs(first[0] - second[0]) < 1e-7 &&
+      Math.abs(first[1] - second[1]) < 1e-7
+    );
+  }
+
+  function updateLocationMarkerVisibility() {
+    const capture = navController.getLocationCapture();
+    const draftShowsCapture =
+      navController.getMode() === 'add-feature' &&
+      editorTab === 'form' &&
+      selectedLonLat &&
+      capture &&
+      locationsMatch(selectedLonLat, capture.coordinates);
+    navController.setLocationMarkerVisible(!draftShowsCapture);
+  }
+
+  async function detectAndSetProvince(lon, lat) {
+    const ticket = ++provinceTicket;
+    const detected = await detectProvinceAtLonLat(lon, lat);
+    if (
+      ticket === provinceTicket &&
+      detected &&
+      selectedLonLat &&
+      locationsMatch(selectedLonLat, [lon, lat])
+    ) {
+      inputProvincia.value = detected;
+    }
+  }
+
+  function prefillFromLocationCapture() {
+    if (editingFid || editorTab !== 'form') return;
+
+    const capture = navController.getLocationCapture();
+    if (!capture) {
+      updateLocationMarkerVisibility();
+      return;
+    }
+
+    const [lon, lat] = capture.coordinates;
+    selectedLonLat = [lon, lat];
+    draftSource.clear();
+    draftSource.addFeature(new Feature(new Point(fromLonLat(selectedLonLat))));
+
+    coordsBox.classList.add('has-point');
+    coordsText.textContent = `${lat.toFixed(5)}°, ${lon.toFixed(5)}°`;
+    inputProvincia.value = '';
+    inputDescripcion.value = `Fecha y hora de captura: ${capture.capturedAt}\n`;
+    setFeedback('');
+    updateSubmitState();
+    updateLocationMarkerVisibility();
+    void detectAndSetProvince(lon, lat);
+  }
+
   function updateSubmitState() {
     const hasPoint = Boolean(selectedLonLat);
     const hasName = inputNombre.value.trim().length > 0;
@@ -159,6 +222,7 @@ export function setupFeatureEditor(map, layerManager, navController) {
   function resetFormToCreate() {
     editingFid = null;
     confirmDeleteInForm = false;
+    provinceTicket += 1;
     draftSource.clear();
     selectedLonLat = null;
     editorForm.reset();
@@ -175,6 +239,7 @@ export function setupFeatureEditor(map, layerManager, navController) {
     coordsText.textContent = 'Hacé clic en el mapa para ubicar el punto';
     setFeedback('');
     updateSubmitState();
+    updateLocationMarkerVisibility();
   }
 
   function setEditorTab(tab) {
@@ -198,12 +263,14 @@ export function setupFeatureEditor(map, layerManager, navController) {
         draftSource.addFeature(new Feature(new Point(fromLonLat(selectedLonLat))));
       }
     }
+    updateLocationMarkerVisibility();
   }
 
   btnTabForm.addEventListener('click', () => {
     if (editorTab !== 'form') {
       resetFormToCreate();
       setEditorTab('form');
+      prefillFromLocationCapture();
     }
   });
   btnTabList.addEventListener('click', () => setEditorTab('list'));
@@ -251,6 +318,7 @@ export function setupFeatureEditor(map, layerManager, navController) {
     }
     setEditorTab('form');
     updateSubmitState();
+    updateLocationMarkerVisibility();
 
     view.animate({
       center: coord3857,
@@ -463,6 +531,8 @@ export function setupFeatureEditor(map, layerManager, navController) {
   }
 
   // --- Sincronización con el controlador de modos ---
+  navController.onLocationCapture(updateLocationMarkerVisibility);
+
   navController.onModeChange((mode) => {
     const isAdd = mode === 'add-feature';
     animatePanel(editorPanel, isAdd, {durationMs: 520});
@@ -476,6 +546,7 @@ export function setupFeatureEditor(map, layerManager, navController) {
       if (savedFeatures.length > 0) {
         layerManager.setLayerVisible(GEOSERVER_CONFIG.editableLayer, true);
       }
+      prefillFromLocationCapture();
       loadSavedFeatures();
       updateSubmitState();
     } else {
@@ -544,12 +615,8 @@ export function setupFeatureEditor(map, layerManager, navController) {
       : `${lat.toFixed(5)}°, ${lon.toFixed(5)}°`;
     setFeedback('');
     updateSubmitState();
-
-    const ticket = ++provinceTicket;
-    const detected = await detectProvinceAtLonLat(lon, lat);
-    if (ticket === provinceTicket && detected) {
-      inputProvincia.value = detected;
-    }
+    updateLocationMarkerVisibility();
+    await detectAndSetProvince(lon, lat);
 
     if (!inputNombre.value.trim()) {
       inputNombre.focus();
