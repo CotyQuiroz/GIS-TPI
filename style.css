@@ -2364,6 +2364,30 @@ body,
   color: var(--text-secondary);
 }
 
+/* Respuestas explicativas del asistente (modo "answer") */
+.ai-msg-answer {
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.ai-msg-answer p {
+  margin: 0 0 6px;
+}
+
+.ai-msg-answer ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+
+.ai-msg-answer li {
+  margin-bottom: 3px;
+}
+
+.ai-msg-answer > :last-child {
+  margin-bottom: 0;
+}
+
 .ai-msg-samples {
   font-size: 0.72rem;
   font-weight: 500;

@@ -870,6 +870,37 @@ export function setupAIAssistant(map, layerManager, navController) {
     }
   }
 
+  /** Texto de la IA → HTML seguro: párrafos, listas con "- " y **negrita**. */
+  function formatAnswerHtml(text) {
+    const inline = (s) =>
+      escapeHtml(s)
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*\s][^*]*?)\*/g, '<em>$1</em>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>');
+    const blocks = [];
+    let listItems = [];
+    const flushList = () => {
+      if (listItems.length) blocks.push(`<ul>${listItems.join('')}</ul>`);
+      listItems = [];
+    };
+    for (const rawLine of String(text).split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) {
+        flushList();
+        continue;
+      }
+      const item = line.match(/^[-*•]\s+(.*)$/);
+      if (item) {
+        listItems.push(`<li>${inline(item[1])}</li>`);
+      } else {
+        flushList();
+        blocks.push(`<p>${inline(line)}</p>`);
+      }
+    }
+    flushList();
+    return blocks.join('');
+  }
+
   async function runAISpatialQuery(questionText) {
     const question = questionText.trim();
     if (!question || isBusy) return;
@@ -890,6 +921,20 @@ export function setupAIAssistant(map, layerManager, navController) {
 
     try {
       const initialPlan = await translateQueryToSpatialPlan(question, chatHistory);
+
+      // Pregunta conceptual (cómo funciona la app, metodología, datos): respuesta en texto,
+      // sin consultar PostGIS ni tocar lo que ya está resaltado en el mapa.
+      if (initialPlan.mode === 'answer') {
+        thinkingEl.remove();
+        chatHistory.push({role: 'user', text: question});
+        chatHistory.push({role: 'model', text: JSON.stringify(initialPlan)});
+        appendMessage(
+          'model',
+          `${initialPlan.summary ? `<strong>${escapeHtml(initialPlan.summary)}</strong>` : ''}
+           <div class="ai-msg-answer">${formatAnswerHtml(initialPlan.answer)}</div>`
+        );
+        return;
+      }
 
       clearHighlights();
       aiContextSource.clear();
