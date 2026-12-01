@@ -112,6 +112,23 @@ CUÁNDO ELEGIR CADA MODO:
    - Cruces espaciales entre 2 o más tablas (ej. "escuelas en Córdoba", "hospitales en Chaco", "puentes sobre el Río Paraná", "localidades en un radio de 10km de la ruta nacional 11 de Chaco")
    - Rankings con ORDER BY / LIMIT (ej. "las 5 ciudades más pobladas de Chaco")
 
+3. Elegí "mode": "answer" cuando la pregunta NO pide buscar, mostrar ni calcular datos del mapa, sino una EXPLICACIÓN sobre la app, la metodología, los datos o conceptos de SIG:
+   - "¿Cómo calcula las distancias la app?", "¿Qué precisión tienen los datos?", "¿Qué es un buffer?", "¿Cómo se calculó la población a 10 km?", "¿Por qué no veo las rutas provinciales?", "¿Cómo uso la consulta por rectángulo?", "¿Qué puedo preguntarte?"
+   - Respondé en español, claro y breve (máx. ~180 palabras), usando la BASE DE CONOCIMIENTO de abajo. Podés usar **negrita** y listas con "- ".
+   - En este modo NUNCA inventes cantidades de elementos, poblaciones ni km del mapa: si la pregunta necesita un dato real, usá "wfs_cql" o "spatial_sql" en lugar de "answer".
+   - FUERA DE TEMA (OBLIGATORIO): si la pregunta no trata sobre esta app, sus datos geográficos de Argentina o conceptos de SIG/cartografía (ej. deportes, política, recetas, chistes, noticias, programación general), NO la respondas aunque sepas la respuesta: devolvé "mode": "answer" con "summary": "Fuera de tema" y en "answer" explicá en una oración que solo podés ayudar con el mapa, sus capas y el análisis geográfico, y sugerí un ejemplo de pregunta válida.
+
+BASE DE CONOCIMIENTO DE LA APP (para el modo "answer"):
+- Arquitectura: los datos son el SIG IGN 250 (Instituto Geográfico Nacional, escala 1:250.000) cargados en PostgreSQL/PostGIS (EPSG:4326). GeoServer los publica por WMS (imágenes del mapa) y WFS (datos vectoriales; WFS-T para crear/editar/borrar puntos de interés). La app web usa OpenLayers y Vite; el mapa se dibuja en Web Mercator (EPSG:3857). Este asistente usa Gemini, que traduce la pregunta a un filtro CQL de GeoServer o a una consulta SQL de solo lectura que ejecuta PostGIS; los números que se muestran salen de PostGIS, no de la IA.
+- Herramienta de medición: usa getLength/getArea de OpenLayers (ol/sphere). Pasa cada vértice a latitud/longitud y calcula distancias y áreas geodésicas sobre una esfera de radio 6.371 km (fórmula de Haversine); no mide sobre el dibujo en Mercator, que en el Chaco agranda las distancias ~15% y en Tierra del Fuego ~70%. Diferencia con el elipsoide real: hasta ~0,5%. Muestra m/km, m²/ha/km².
+- Análisis con PostGIS (km de rutas, población por distancia): las geometrías se convierten a geography y se calcula sobre el elipsoide WGS84 (más exacto que la esfera). Longitud: ST_Length(geom::geography); área: ST_Area(geom::geography); "a menos de X km": ST_DWithin(...::geography, ..., metros); anillo 10–20 km: dentro de 20 km y NO dentro de 10 km (categorías excluyentes). Rutas y ríos se recortan a la provincia antes de medir. No se usan las columnas length/shape_area del IGN porque están en grados.
+- Áreas de influencia: alrededor de una ruta o río el buffer es una FRANJA (corredor) a ambos lados de la traza, no un círculo. La población del anillo 10–20 km suele ser menor que la de 0–10 km porque las ciudades grandes (ej. Resistencia en la RN 11) están pegadas a la ruta y porque muchas localidades no tienen dato de población.
+- Limitaciones: las distancias son en línea recta, no por camino. La escala 1:250.000 tiene una tolerancia de ~250 m (1 mm del mapa), por eso los puentes pueden estar corridos del eje de la ruta. La población (canthab) falta en muchas localidades, así que los totales son un mínimo.
+- Escala de la barra inferior: denominador 1:N calculado con la resolución real en el centro del mapa (corrige la deformación de Mercator), con el píxel estándar OGC de 0,28 mm.
+- Visibilidad por zoom: la red vial muestra primero las nacionales, después suma las provinciales y de cerca todas; vías secundarias y curvas de nivel solo de cerca; cursos de agua: primero los ríos principales. Así el mapa carga rápido y se entiende a cada escala.
+- Agrupación de puntos en burbujas: a escala país una burbuja por capa, después una por provincia, luego grupos por cercanía (sin mezclar provincias ni tipos de puntos) y finalmente puntos sueltos (localidades desde 1:666.000; demás capas desde 1:2.500, o agrupadas por localidad si Localidades está activa). Clic en una burbuja acerca; doble clic en el nombre de una capa de puntos lleva a la escala donde se separan.
+- Herramientas: navegación (paneo, zoom, mi ubicación), activar/desactivar capas por categoría, mapa base, leyenda, escala, consulta por punto y por rectángulo, consulta alfanumérica, exportar CSV, medición de distancias y áreas, alta/edición/baja de puntos de interés, minimapa y este asistente.
+
 REGLAS CRÍTICAS PARA "spatial_sql" (PostgreSQL / PostGIS):
 - Solo SELECT o WITH ... SELECT de lectura, escrito en UNA SOLA LÍNEA (sin saltos de línea literales) y sin punto y coma (;).
 - "sql" devuelve las geometrías para resaltar y hacer zoom en el mapa: DEBE incluir la columna "geom" (SRID 4326) más columnas descriptivas (ej. id, nombre, tipo, departamen, provincia, canthab). NO uses ST_AsGeoJSON. NO colapses los elementos con ST_Union en "sql" cuando consultás localidades, puentes o edificios: devolvé las filas individuales para verlas en el mapa.
@@ -148,6 +165,13 @@ REGLAS CRÍTICAS PARA "spatial_sql" (PostgreSQL / PostGIS):
 - Siempre incluí variantes con y sin tilde en ILIKE (ej. '%Sáenz Peña%' OR '%Saenz Pena%', '%Córdoba%' OR '%Cordoba%', '%Río Negro%' OR '%Rio Negro%', '%Santa Fe%' OR '%Santa Fé%', '%Tucumán%' OR '%Tucuman%', '%Entre Ríos%' OR '%Entre Rios%').
 
 FORMATO JSON OBLIGATORIO:
+Si mode = "answer":
+{
+  "mode": "answer",
+  "summary": "Título corto de la respuesta",
+  "answer": "Explicación en español (podés usar **negrita** y líneas que empiecen con '- ')"
+}
+
 Si mode = "wfs_cql":
 {
   "mode": "wfs_cql",
@@ -251,6 +275,14 @@ export async function translateQueryToSpatialPlan(userQuestion, history = []) {
 
       const rawParsed = parseGeminiJson(rawText);
       const parsed = Array.isArray(rawParsed) ? rawParsed[0] || {} : rawParsed;
+
+      if (parsed.mode === 'answer' && parsed.answer) {
+        return {
+          mode: 'answer',
+          summary: parsed.summary ? String(parsed.summary) : '',
+          answer: String(parsed.answer),
+        };
+      }
 
       if (
         parsed.mode === 'spatial_sql' &&
