@@ -107,6 +107,7 @@ export function setupLayers(map, navController = null) {
 
   // --- Referencias al DOM ---
   const layersShell = document.getElementById('layers-shell');
+  const layersPanelEl = document.getElementById('layers-panel');
   const btnLayersTongue = document.getElementById('btn-layers-tongue');
   const activeCountBadge = document.getElementById('layers-active-badge');
   const basemapButtons = document.querySelectorAll('[data-basemap]');
@@ -372,13 +373,9 @@ export function setupLayers(map, navController = null) {
     slider.style.setProperty('--slider-pct', `${pct}%`);
   }
 
-  // --- Renderizado del árbol de capas (preservando el scroll) ---
+  // --- Renderizado del árbol de capas (preservando el scroll del panel) ---
   function renderLayersList() {
-    const outerScrollTop = layersListEl.scrollTop;
-    const categoryScrolls = new Map();
-    layersListEl.querySelectorAll('.category-items[data-cat-id]').forEach((el) => {
-      categoryScrolls.set(el.dataset.catId, el.scrollTop);
-    });
+    const panelScrollTop = layersPanelEl ? layersPanelEl.scrollTop : 0;
 
     updateCounters();
 
@@ -596,13 +593,9 @@ export function setupLayers(map, navController = null) {
 
     layersListEl.appendChild(fragment);
 
-    layersListEl.scrollTop = outerScrollTop;
-    layersListEl.querySelectorAll('.category-items[data-cat-id]').forEach((el) => {
-      const saved = categoryScrolls.get(el.dataset.catId);
-      if (saved !== undefined) {
-        el.scrollTop = saved;
-      }
-    });
+    if (layersPanelEl) {
+      layersPanelEl.scrollTop = panelScrollTop;
+    }
   }
 
   // --- Carga dinámica desde GeoServer (WMS GetCapabilities) ---
@@ -792,9 +785,10 @@ export function setupLayers(map, navController = null) {
   btnRefreshLayers.addEventListener('click', () => loadGeoServerLayers(true));
 
   // Cargar capas al iniciar
-  loadGeoServerLayers(false);
+  const initialLoadPromise = loadGeoServerLayers(false);
 
   return {
+    whenReady: () => initialLoadPromise,
     getLayers: () => getListedLayers(),
     getActiveLayers: () => getListedLayers().filter((item) => item.visible),
     isPanelOpen: () => !isPanelHidden,
