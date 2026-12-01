@@ -118,6 +118,48 @@ const LAYER_META = {
   },
 };
 
+/**
+ * Visibilidad progresiva de las capas de líneas y polígonos más pesadas según el zoom:
+ * con zoom alejado solo se dibujan los elementos principales y al acercarse se suman los demás.
+ * Así GeoServer no dibuja cientos de miles de líneas que a esa escala no se distinguen
+ * (medido: 8 capas juntas a escala país pasan de ~2,7 s a ~0,5 s por imagen).
+ * Cada nivel aplica el filtro CQL mientras el zoom (de OpenLayers) sea menor que `belowZoom`.
+ */
+const GENERIC_WATER_NAMES = "'Arroyo','Acequia O Zanja','Canal De Riego','Quebrada'";
+
+const ZOOM_FILTERS = {
+  // Rutas: nacionales → + provinciales → + vecinales
+  red_vial: [
+    {belowZoom: 7.5, cql: "administra IN ('Nacional','Internacional')"},
+    {belowZoom: 10, cql: "administra IN ('Nacional','Internacional','Provincial')"},
+  ],
+  vias_secundarias: [{belowZoom: 11, cql: 'EXCLUDE'}],
+  // Cursos de agua: ríos → permanentes con nombre propio → todos (87.000 tramos)
+  curso_de_agua_hid: [
+    {belowZoom: 6, cql: "nombre LIKE 'Río %'"},
+    {
+      belowZoom: 8.5,
+      cql: `regimen = 'Permanente' AND nombre IS NOT NULL AND nombre NOT IN (${GENERIC_WATER_NAMES})`,
+    },
+  ],
+  // Espejos de agua: lagos y lagunas perennes → todos (incluye bañados e intermitentes)
+  espejo_de_agua_hid: [{belowZoom: 7, cql: "tipo = 'Lago o Laguna Perenne'"}],
+  // Curvas de nivel (120.000 líneas): solo con zoom cercano
+  curvas_de_nivel: [{belowZoom: 8.5, cql: 'EXCLUDE'}],
+};
+
+/**
+ * Filtro CQL a aplicar a una capa en el zoom actual, o null si se muestra completa.
+ * @param {string} layerId
+ * @param {number} zoom
+ */
+export function getZoomFilter(layerId, zoom) {
+  const tiers = ZOOM_FILTERS[layerId];
+  if (!tiers) return null;
+  const tier = tiers.find((t) => zoom < t.belowZoom);
+  return tier ? tier.cql : null;
+}
+
 function prettifyName(name) {
   const clean = name.replace(/^.*:/, '').replace(/_/g, ' ').trim();
   if (!clean) return name;

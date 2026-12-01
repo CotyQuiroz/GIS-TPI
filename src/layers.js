@@ -6,9 +6,17 @@ import WMSCapabilities from 'ol/format/WMSCapabilities';
 import {transformExtent} from 'ol/proj';
 
 import {GEOSERVER_CONFIG} from './config.js';
-import {LAYER_CATEGORIES, getLayerMetadata} from './layerCatalog.js';
+import {LAYER_CATEGORIES, getLayerMetadata, getZoomFilter} from './layerCatalog.js';
 import {createCleanOsmLayer} from './cleanOsmLayer.js';
 import {createPointClusterManager} from './pointCluster.js';
+
+// La imagen WMS se pide un 40% más grande que la pantalla: los desplazamientos cortos del mapa
+// se resuelven con la imagen ya descargada, sin pedirle una nueva a GeoServer
+const WMS_IMAGE_RATIO = 1.4;
+// Espera para juntar en un solo pedido varios cambios de capas seguidos
+const COMPOSITE_DEBOUNCE_MS = 180;
+// Ventana para distinguir clic simple de doble clic sobre el nombre de una capa de puntos
+const NAME_DOUBLE_CLICK_MS = 260;
 
 /**
  * Configura el gestor de capas base + renderizado optimizado de capas WMS desde GeoServer (PostGIS):
@@ -16,7 +24,7 @@ import {createPointClusterManager} from './pointCluster.js';
  *   Satélite (Esri World Imagery) y modo Ninguno (lienzo limpio mostrando únicamente las capas de GeoServer)
  * - Motor de agrupación espacial automática (clustering) para capas de puntos en vistas alejadas,
  *   desagrupándose progresivamente al hacer zoom in hasta mostrar todos los elementos en detalle
- * - Motor compuesto `ImageWMS` (`image/png8`, `ratio: 1`): fusiona todas las capas de polígonos y líneas al 100% de opacidad
+ * - Motor compuesto `ImageWMS` (`image/png8`, con margen `WMS_IMAGE_RATIO`): fusiona todas las capas de polígonos y líneas al 100% de opacidad
  *   en UNA SOLA petición HTTP a GeoServer (evitando el cuello de botella de cientos de teselas sueltas y huecos rotos),
  *   y desacopla automáticamente cualquier capa a la que se le ajuste una opacidad personalizada (< 100%)
  * - Indicador sutil de carga en el borde superior mientras GeoServer renderiza vistas pesadas
@@ -79,7 +87,7 @@ export function setupLayers(map, navController = null) {
       VERSION: '1.1.1',
       TRANSPARENT: true,
     },
-    ratio: 1,
+    ratio: WMS_IMAGE_RATIO,
     serverType: 'geoserver',
     crossOrigin: 'anonymous',
   });
@@ -92,6 +100,10 @@ export function setupLayers(map, navController = null) {
     properties: {id: 'wms-composite'},
   });
   map.addLayer(compositeWmsLayer);
+
+  // Al cambiar el zoom se recalculan los filtros de visibilidad progresiva de las rutas
+  // (solo se pide una imagen nueva si el filtro efectivamente cambió)
+  map.on('moveend', () => syncWmsRendering(false));
 
   // --- Referencias al DOM ---
   const layersShell = document.getElementById('layers-shell');
@@ -118,6 +130,7 @@ export function setupLayers(map, navController = null) {
   let isPanelHidden = window.innerWidth < 820;
   let lastCompositeParam = '';
   let cacheBustToken = 0;
+  let nameClickTimer = null;
   const collapsedCategories = new Set();
   const hiddenLayerIds = new Set([GEOSERVER_CONFIG.editableLayer]);
   const listeners = new Set();
@@ -160,7 +173,7 @@ export function setupLayers(map, navController = null) {
         VERSION: '1.1.1',
         TRANSPARENT: true,
       },
-      ratio: 1,
+      ratio: WMS_IMAGE_RATIO,
       serverType: 'geoserver',
       crossOrigin: 'anonymous',
     });
@@ -185,6 +198,7 @@ export function setupLayers(map, navController = null) {
 
     const listedLayers = getListedLayers();
     pointClusterManager.syncLayers(listedLayers, forceBust);
+    const zoom = map.getView().getZoom() ?? 0;
 
     // Excluir del renderizado WMS las capas puntuales gestionadas por el motor de clustering
     const wmsActiveListed = listedLayers.filter(
@@ -206,8 +220,13 @@ export function setupLayers(map, navController = null) {
         const solo = ensureSoloLayer(item);
         solo.setOpacity(item.opacity);
         solo.setVisible(true);
-        if (forceBust) {
-          solo.getSource().updateParams({_t: cacheBustToken});
+        const soloFilter = getZoomFilter(item.id, zoom) || undefined;
+        if (forceBust || soloFilter !== item.lastSoloFilter) {
+          solo.getSource().updateParams({
+            CQL_FILTER: soloFilter,
+            ...(forceBust ? {_t: cacheBustToken} : {}),
+          });
+          item.lastSoloFilter = soloFilter;
         }
       } else if (item.soloLayer) {
         item.soloLayer.setVisible(false);
@@ -216,20 +235,55 @@ export function setupLayers(map, navController = null) {
 
     // Actualizar la capa compuesta principal
     if (opaqueItems.length === 0) {
+      cancelCompositeUpdate();
       compositeWmsLayer.setVisible(false);
       lastCompositeParam = '';
     } else {
       const joinedNames = opaqueItems.map((item) => item.qualifiedName).join(',');
-      if (joinedNames !== lastCompositeParam || forceBust) {
-        const nextParams = {LAYERS: joinedNames};
+      // Un filtro CQL por capa (en el mismo orden que LAYERS) para la visibilidad progresiva de rutas
+      const filters = opaqueItems.map((item) => getZoomFilter(item.id, zoom) || 'INCLUDE');
+      const cqlFilter = filters.some((f) => f !== 'INCLUDE') ? filters.join(';') : undefined;
+      const compositeKey = `${joinedNames}|${cqlFilter || ''}`;
+      if (compositeKey !== lastCompositeParam || forceBust) {
+        const nextParams = {LAYERS: joinedNames, CQL_FILTER: cqlFilter};
         if (cacheBustToken) {
           nextParams._t = cacheBustToken;
         }
-        compositeSource.updateParams(nextParams);
-        lastCompositeParam = joinedNames;
+        // Si la imagen estaba oculta (o hay que refrescar datos editados) se pide ya; si no, se espera
+        // un instante para juntar en UN pedido varios cambios seguidos (ej. encender varias capas)
+        const immediate = forceBust || !compositeWmsLayer.getVisible();
+        scheduleCompositeUpdate(nextParams, immediate);
+        lastCompositeParam = compositeKey;
       }
       compositeWmsLayer.setVisible(true);
     }
+  }
+
+  // --- Agrupar en un solo pedido a GeoServer los cambios de capas hechos en ráfaga ---
+  let pendingCompositeParams = null;
+  let compositeTimer = null;
+
+  function flushCompositeUpdate() {
+    compositeTimer = null;
+    const params = pendingCompositeParams;
+    pendingCompositeParams = null;
+    if (params) compositeSource.updateParams(params);
+  }
+
+  function scheduleCompositeUpdate(params, immediate) {
+    pendingCompositeParams = params;
+    clearTimeout(compositeTimer);
+    if (immediate) {
+      flushCompositeUpdate();
+    } else {
+      compositeTimer = setTimeout(flushCompositeUpdate, COMPOSITE_DEBOUNCE_MS);
+    }
+  }
+
+  function cancelCompositeUpdate() {
+    clearTimeout(compositeTimer);
+    compositeTimer = null;
+    pendingCompositeParams = null;
   }
 
   // --- Ocultar / mostrar panel con lengüeta elástica ---
@@ -441,6 +495,31 @@ export function setupLayers(map, navController = null) {
         nameSpan.className = 'layer-name';
         nameSpan.textContent = item.label;
 
+        // Capas de puntos agrupados: doble clic en el nombre → ir a la escala donde se separan.
+        // El clic simple sobre el nombre espera un instante (por si llega el segundo clic) antes de
+        // prender/apagar la capa; el interruptor sigue respondiendo al instante.
+        if (pointClusterManager.shouldClusterLayer(item.id) && item.id !== GEOSERVER_CONFIG.editableLayer) {
+          nameSpan.title = 'Doble clic: ir a la escala donde se ven todos los puntos separados';
+          nameSpan.addEventListener('click', (event) => {
+            event.preventDefault();
+            if (nameClickTimer) {
+              clearTimeout(nameClickTimer);
+              nameClickTimer = null;
+              if (!item.visible) {
+                item.olLayer.setVisible(true);
+                renderLayersList();
+                notifyListeners(false);
+              }
+              pointClusterManager.zoomToSeparation(item.id);
+              return;
+            }
+            nameClickTimer = setTimeout(() => {
+              nameClickTimer = null;
+              checkbox.click();
+            }, NAME_DOUBLE_CLICK_MS);
+          });
+        }
+
         labelBtn.append(checkbox, switchTrack, swatch, nameSpan);
         mainEl.appendChild(labelBtn);
 
@@ -541,7 +620,7 @@ export function setupLayers(map, navController = null) {
         await pointClusterManager.reloadCatalog();
       }
       const capUrl = `${GEOSERVER_CONFIG.wmsUrl}?service=WMS&version=1.3.0&request=GetCapabilities`;
-      const response = await fetch(capUrl);
+      const response = await fetch(capUrl, {signal: AbortSignal.timeout(7000)});
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
@@ -713,6 +792,9 @@ export function setupLayers(map, navController = null) {
     getLayers: () => getListedLayers(),
     getActiveLayers: () => getListedLayers().filter((item) => item.visible),
     isPanelOpen: () => !isPanelHidden,
+    /** true si la capa se dibuja con burbujas de agrupación (capas de puntos, salvo la editable) */
+    isClusteredPointLayer: (id) =>
+      id !== GEOSERVER_CONFIG.editableLayer && pointClusterManager.shouldClusterLayer(id),
     openPanel: () => {
       if (isPanelHidden) {
         applyPanelState(false, true);

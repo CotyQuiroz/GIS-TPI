@@ -113,27 +113,35 @@ setupAIAssistant(map, layerManager, navController);
  * Oculta con fundido suave la pantalla de carga inicial cuando el mapa y el catálogo de capas están listos.
  */
 (function setupAppLoader() {
+  const appEl = document.getElementById('app');
   const loaderEl = document.getElementById('app-loader');
+  if (appEl) appEl.classList.add('is-ready');
   if (!loaderEl) return;
 
-  const MIN_DISPLAY_MS = 650;
-  const MAX_WAIT_MS = 4000;
+  const MIN_DISPLAY_MS = 220;
+  const MAX_WAIT_MS = 1500;
   const startTime = performance.now();
   let dismissed = false;
 
   function dismissLoader() {
     if (dismissed) return;
     dismissed = true;
+    if (appEl) appEl.classList.add('is-ready');
     loaderEl.classList.add('is-leaving');
     setTimeout(() => {
       loaderEl.hidden = true;
-    }, 440);
+    }, 380);
   }
 
-  const mapRenderedPromise = new Promise((resolve) => {
-    map.once('rendercomplete', resolve);
-    setTimeout(resolve, 1800);
+  const mapReadyPromise = new Promise((resolve) => {
+    map.once('postrender', resolve);
+    setTimeout(resolve, 450);
   });
+
+  const layersBoundedPromise = Promise.race([
+    layerManager.whenReady(),
+    new Promise((resolve) => setTimeout(resolve, 1200)),
+  ]);
 
   const minDelayPromise = new Promise((resolve) => {
     const elapsed = performance.now() - startTime;
@@ -143,8 +151,8 @@ setupAIAssistant(map, layerManager, navController);
   const safetyTimer = setTimeout(dismissLoader, MAX_WAIT_MS);
 
   Promise.allSettled([
-    layerManager.whenReady(),
-    mapRenderedPromise,
+    layersBoundedPromise,
+    mapReadyPromise,
     minDelayPromise,
   ]).then(() => {
     clearTimeout(safetyTimer);
