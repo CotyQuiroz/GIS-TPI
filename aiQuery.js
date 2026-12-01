@@ -1,7 +1,11 @@
 const RAW_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
 const API_KEY = RAW_KEY.trim().replace(/^['"]|['"]$/g, '');
 
-const MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+// Modelo principal y respaldo (gemini-2.5-flash fue dado de baja por Google para claves nuevas)
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+// Errores temporales de Gemini (saturación / límite de pedidos): se reintenta una vez el mismo modelo
+const RETRYABLE_STATUS = new Set([429, 500, 503]);
+const RETRY_DELAY_MS = 1500;
 
 /**
  * Lista blanca estricta de las 47 capas reales publicadas en el workspace TPI de GeoServer / PostGIS.
@@ -204,30 +208,39 @@ export async function translateQueryToSpatialPlan(userQuestion, history = []) {
     },
   ];
 
-  let lastError = null;
+  /** @type {Array<{model: string, message: string}>} */
+  const failures = [];
+  const requestBody = JSON.stringify({
+    systemInstruction: {parts: [{text: SYSTEM_PROMPT}]},
+    contents,
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0,
+    },
+  });
 
   for (const model of MODELS) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${API_KEY}`;
 
     try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          systemInstruction: {parts: [{text: SYSTEM_PROMPT}]},
-          contents,
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0,
-          },
-        }),
-      });
+      let response;
+      let data;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        response = await fetch(url, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: requestBody,
+        });
+        data = await response.json().catch(() => ({}));
+        if (response.ok || !RETRYABLE_STATUS.has(response.status) || attempt === 1) break;
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      }
 
-      const data = await response.json();
       if (!response.ok) {
-        lastError = new Error(
-          data.error?.message || `Error HTTP ${response.status} en Gemini`
-        );
+        failures.push({
+          model,
+          message: data.error?.message || `Error HTTP ${response.status} en Gemini`,
+        });
         continue;
       }
 
@@ -274,11 +287,18 @@ export async function translateQueryToSpatialPlan(userQuestion, history = []) {
         queries,
       };
     } catch (err) {
-      lastError = err;
+      failures.push({model, message: err?.message || String(err)});
     }
   }
 
-  throw lastError || new Error('No se pudo conectar con Gemini.');
+  if (failures.length === 0) throw new Error('No se pudo conectar con Gemini.');
+  // Se informa la causa de cada modelo (antes solo se veía el error del último, que ocultaba el real)
+  console.error('Gemini falló con todos los modelos:', failures);
+  throw new Error(
+    failures.length === 1
+      ? failures[0].message
+      : `No se pudo consultar a Gemini. ${failures.map((f) => `${f.model}: ${f.message}`).join(' | ')}`
+  );
 }
 
 export const translateQueryToCQL = translateQueryToSpatialPlan;

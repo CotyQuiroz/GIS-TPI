@@ -842,7 +842,8 @@ function postgisBackendPlugin(env) {
             SELECT
               round(ST_X(ST_Transform(geom, 3857)))::int AS x,
               round(ST_Y(ST_Transform(geom, 3857)))::int AS y,
-              coalesce(nullif(trim(provincia), ''), 'Sin provincia') AS provincia
+              coalesce(nullif(trim(provincia), ''), 'Sin provincia') AS provincia,
+              coalesce(trim(nombre), '') AS nombre
             FROM public.localidades
             WHERE geom IS NOT NULL
             ORDER BY coalesce(canthab, 0) DESC, id
@@ -852,7 +853,9 @@ function postgisBackendPlugin(env) {
           const x = new Array(rows.length);
           const y = new Array(rows.length);
           const p = new Array(rows.length);
+          const n = new Array(rows.length);
           rows.forEach((r, i) => {
+            n[i] = r.nombre;
             if (!provIndex.has(r.provincia)) {
               provIndex.set(r.provincia, provNames.length);
               provNames.push(r.provincia);
@@ -861,7 +864,7 @@ function postgisBackendPlugin(env) {
             y[i] = r.y;
             p[i] = provIndex.get(r.provincia);
           });
-          localitiesCompactCache = JSON.stringify({provincias: provNames, x, y, p});
+          localitiesCompactCache = JSON.stringify({provincias: provNames, x, y, p, n});
         }
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');

@@ -296,6 +296,38 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
            */
           const entries = new Map();
 
+          // --- Etiquetas con el nombre de las localidades (cuando ya están todas separadas) ---
+          // Capa aparte con "declutter": si dos nombres se pisan se oculta el de la localidad menos
+          // poblada (se agregan en orden de población); los puntos nunca se ocultan.
+          const localityLabelSource = new VectorSource();
+          const localityLabelStyleCache = new Map();
+          const localityLabelLayer = new VectorLayer({
+            source: localityLabelSource,
+            declutter: 'localidades-nombres',
+            zIndex: 60,
+            updateWhileAnimating: false,
+            updateWhileInteracting: false,
+            properties: {id: 'cluster-localidades-labels'},
+            style: (feature) => {
+              const name = feature.get('name');
+              let style = localityLabelStyleCache.get(name);
+              if (!style) {
+                style = new Style({
+                  text: new TextStyle({
+                    text: name,
+                    font: '600 12px Inter, system-ui, sans-serif',
+                    fill: new Fill({color: '#1f2937'}),
+                    stroke: new Stroke({color: 'rgba(255,255,255,0.95)', width: 3.5}),
+                    offsetY: -13,
+                    padding: [2, 4, 2, 4],
+                  }),
+                });
+                localityLabelStyleCache.set(name, style);
+              }
+              return style;
+            },
+          });
+          map.addLayer(localityLabelLayer);
 
           let rafPending = false;
 
@@ -640,7 +672,12 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
     const res = await fetch('/api/localities-compact');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    return {xs: Float64Array.from(data.x), ys: Float64Array.from(data.y), prov: Int32Array.from(data.p)};
+    return {
+      xs: Float64Array.from(data.x),
+      ys: Float64Array.from(data.y),
+      prov: Int32Array.from(data.p),
+      names: Array.isArray(data.n) ? data.n : [],
+    };
   }
 
   /** Respaldo: las mismas localidades por WFS de GeoServer (GeoJSON, más pesado). */
@@ -650,7 +687,7 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
       version: '1.1.0',
       request: 'GetFeature',
       typeName: `${GEOSERVER_CONFIG.workspace}:${LOCALITY_LAYER_ID}`,
-      propertyName: 'provincia,canthab,geom',
+      propertyName: 'nombre,provincia,canthab,geom',
       outputFormat: 'application/json',
       srsName: 'EPSG:3857',
     });
@@ -663,6 +700,7 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
         x: f.geometry.coordinates[0],
         y: f.geometry.coordinates[1],
         provincia: f.properties?.provincia || 'Sin provincia',
+        nombre: f.properties?.nombre || '',
         canthab: Number(f.properties?.canthab) || 0,
       }))
       // Las localidades más pobladas actúan como centro de cada grupo
@@ -671,13 +709,15 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
     const xs = new Float64Array(rows.length);
     const ys = new Float64Array(rows.length);
     const prov = new Int32Array(rows.length);
+    const names = new Array(rows.length);
     rows.forEach((r, i) => {
+      names[i] = r.nombre;
       xs[i] = r.x;
       ys[i] = r.y;
       if (!provIds.has(r.provincia)) provIds.set(r.provincia, provIds.size);
       prov[i] = provIds.get(r.provincia);
     });
-    return {xs, ys, prov};
+    return {xs, ys, prov, names};
   }
 
   function ensureLocalities() {
@@ -688,8 +728,8 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
           console.warn('Localidades compactas no disponibles, se usa WFS:', err);
           return fetchLocalitiesFromWfs();
         })
-        .then(({xs, ys, prov}) => {
-          localities = {xs, ys, prov, nearest: buildNearestLocalityIndex(xs, ys)};
+        .then(({xs, ys, prov, names}) => {
+          localities = {xs, ys, prov, names: names || [], nearest: buildNearestLocalityIndex(xs, ys)};
           scheduleRefresh();
           return localities;
         })
@@ -874,6 +914,9 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
    */
   function refreshAllVisibleLayers() {
     rafPending = false;
+    // Las etiquetas se vuelven a armar en cada refresco (solo las de la vista actual)
+    localityLabelSource.clear(true);
+    localityLabelSource.changed();
     const size = map.getSize();
     const resolution = view.getResolution();
     if (!size || !resolution) return;
@@ -947,6 +990,21 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
             return inView(localities.xs[i], localities.ys[i]);
           });
           features = buildClusterFeatures(entry, visibleClusters, locX, locY);
+
+          // Todas las localidades separadas: nombre de cada una (en orden de población)
+          if (scale <= LOCALITY_SEPARATE_AT_SCALE && localities.names.length) {
+            const labels = [];
+            for (const members of visibleClusters) {
+              const i = members[0];
+              const name = localities.names[i];
+              if (!name) continue;
+              const label = new Feature(new Point([localities.xs[i], localities.ys[i]]));
+              label.set('name', name, true);
+              labels.push(label);
+            }
+            localityLabelLayer.setOpacity(entry.opacity ?? 1);
+            localityLabelSource.addFeatures(labels);
+          }
         }
       } else {
         // Las demás capas de puntos se agrupan todas juntas más abajo
