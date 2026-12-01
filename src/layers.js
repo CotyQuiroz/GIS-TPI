@@ -10,13 +10,19 @@ import {LAYER_CATEGORIES, getLayerMetadata, getZoomFilter} from './layerCatalog.
 import {createCleanOsmLayer} from './cleanOsmLayer.js';
 import {createPointClusterManager} from './pointCluster.js';
 
+// La imagen WMS se pide un 40% más grande que la pantalla: los desplazamientos cortos del mapa
+// se resuelven con la imagen ya descargada, sin pedirle una nueva a GeoServer
+const WMS_IMAGE_RATIO = 1.4;
+// Espera para juntar en un solo pedido varios cambios de capas seguidos
+const COMPOSITE_DEBOUNCE_MS = 180;
+
 /**
  * Configura el gestor de capas base + renderizado optimizado de capas WMS desde GeoServer (PostGIS):
  * - Capa base OSM limpia en VectorTile (solo costas, cuerpos de agua y contornos sin nombres ni etiquetas),
  *   Satélite (Esri World Imagery) y modo Ninguno (lienzo limpio mostrando únicamente las capas de GeoServer)
  * - Motor de agrupación espacial automática (clustering) para capas de puntos en vistas alejadas,
  *   desagrupándose progresivamente al hacer zoom in hasta mostrar todos los elementos en detalle
- * - Motor compuesto `ImageWMS` (`image/png8`, `ratio: 1`): fusiona todas las capas de polígonos y líneas al 100% de opacidad
+ * - Motor compuesto `ImageWMS` (`image/png8`, con margen `WMS_IMAGE_RATIO`): fusiona todas las capas de polígonos y líneas al 100% de opacidad
  *   en UNA SOLA petición HTTP a GeoServer (evitando el cuello de botella de cientos de teselas sueltas y huecos rotos),
  *   y desacopla automáticamente cualquier capa a la que se le ajuste una opacidad personalizada (< 100%)
  * - Indicador sutil de carga en el borde superior mientras GeoServer renderiza vistas pesadas
@@ -79,7 +85,7 @@ export function setupLayers(map, navController = null) {
       VERSION: '1.1.1',
       TRANSPARENT: true,
     },
-    ratio: 1,
+    ratio: WMS_IMAGE_RATIO,
     serverType: 'geoserver',
     crossOrigin: 'anonymous',
   });
@@ -163,7 +169,7 @@ export function setupLayers(map, navController = null) {
         VERSION: '1.1.1',
         TRANSPARENT: true,
       },
-      ratio: 1,
+      ratio: WMS_IMAGE_RATIO,
       serverType: 'geoserver',
       crossOrigin: 'anonymous',
     });
@@ -225,6 +231,7 @@ export function setupLayers(map, navController = null) {
 
     // Actualizar la capa compuesta principal
     if (opaqueItems.length === 0) {
+      cancelCompositeUpdate();
       compositeWmsLayer.setVisible(false);
       lastCompositeParam = '';
     } else {
@@ -238,11 +245,41 @@ export function setupLayers(map, navController = null) {
         if (cacheBustToken) {
           nextParams._t = cacheBustToken;
         }
-        compositeSource.updateParams(nextParams);
+        // Si la imagen estaba oculta (o hay que refrescar datos editados) se pide ya; si no, se espera
+        // un instante para juntar en UN pedido varios cambios seguidos (ej. encender varias capas)
+        const immediate = forceBust || !compositeWmsLayer.getVisible();
+        scheduleCompositeUpdate(nextParams, immediate);
         lastCompositeParam = compositeKey;
       }
       compositeWmsLayer.setVisible(true);
     }
+  }
+
+  // --- Agrupar en un solo pedido a GeoServer los cambios de capas hechos en ráfaga ---
+  let pendingCompositeParams = null;
+  let compositeTimer = null;
+
+  function flushCompositeUpdate() {
+    compositeTimer = null;
+    const params = pendingCompositeParams;
+    pendingCompositeParams = null;
+    if (params) compositeSource.updateParams(params);
+  }
+
+  function scheduleCompositeUpdate(params, immediate) {
+    pendingCompositeParams = params;
+    clearTimeout(compositeTimer);
+    if (immediate) {
+      flushCompositeUpdate();
+    } else {
+      compositeTimer = setTimeout(flushCompositeUpdate, COMPOSITE_DEBOUNCE_MS);
+    }
+  }
+
+  function cancelCompositeUpdate() {
+    clearTimeout(compositeTimer);
+    compositeTimer = null;
+    pendingCompositeParams = null;
   }
 
   // --- Ocultar / mostrar panel con lengüeta elástica ---

@@ -627,44 +627,60 @@ export function buildNearestLocalityIndex(xs, ys, cellSize = 20000) {
   let localities = null;
   let localitiesPromise = null;
 
+  /** Localidades en formato compacto desde PostGIS (/api/localities-compact, ya ordenadas por población). */
+  async function fetchLocalitiesCompact() {
+    const res = await fetch('/api/localities-compact');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return {xs: Float64Array.from(data.x), ys: Float64Array.from(data.y), prov: Int32Array.from(data.p)};
+  }
+
+  /** Respaldo: las mismas localidades por WFS de GeoServer (GeoJSON, más pesado). */
+  async function fetchLocalitiesFromWfs() {
+    const params = new URLSearchParams({
+      service: 'WFS',
+      version: '1.1.0',
+      request: 'GetFeature',
+      typeName: `${GEOSERVER_CONFIG.workspace}:${LOCALITY_LAYER_ID}`,
+      propertyName: 'provincia,canthab,geom',
+      outputFormat: 'application/json',
+      srsName: 'EPSG:3857',
+    });
+    const res = await fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const geojson = await res.json();
+    const rows = (geojson.features || [])
+      .filter((f) => f?.geometry?.type === 'Point')
+      .map((f) => ({
+        x: f.geometry.coordinates[0],
+        y: f.geometry.coordinates[1],
+        provincia: f.properties?.provincia || 'Sin provincia',
+        canthab: Number(f.properties?.canthab) || 0,
+      }))
+      // Las localidades más pobladas actúan como centro de cada grupo
+      .sort((a, b) => b.canthab - a.canthab);
+    const provIds = new Map();
+    const xs = new Float64Array(rows.length);
+    const ys = new Float64Array(rows.length);
+    const prov = new Int32Array(rows.length);
+    rows.forEach((r, i) => {
+      xs[i] = r.x;
+      ys[i] = r.y;
+      if (!provIds.has(r.provincia)) provIds.set(r.provincia, provIds.size);
+      prov[i] = provIds.get(r.provincia);
+    });
+    return {xs, ys, prov};
+  }
+
   function ensureLocalities() {
     if (localities) return Promise.resolve(localities);
     if (!localitiesPromise) {
-      const params = new URLSearchParams({
-        service: 'WFS',
-        version: '1.1.0',
-        request: 'GetFeature',
-        typeName: `${GEOSERVER_CONFIG.workspace}:${LOCALITY_LAYER_ID}`,
-        propertyName: 'provincia,canthab,geom',
-        outputFormat: 'application/json',
-        srsName: 'EPSG:3857',
-      });
-      localitiesPromise = fetch(`${GEOSERVER_CONFIG.wfsUrl}?${params.toString()}`)
-        .then((res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.json();
+      localitiesPromise = fetchLocalitiesCompact()
+        .catch((err) => {
+          console.warn('Localidades compactas no disponibles, se usa WFS:', err);
+          return fetchLocalitiesFromWfs();
         })
-        .then((geojson) => {
-          const rows = (geojson.features || [])
-            .filter((f) => f?.geometry?.type === 'Point')
-            .map((f) => ({
-              x: f.geometry.coordinates[0],
-              y: f.geometry.coordinates[1],
-              provincia: f.properties?.provincia || 'Sin provincia',
-              canthab: Number(f.properties?.canthab) || 0,
-            }))
-            // Las localidades más pobladas actúan como centro de cada grupo
-            .sort((a, b) => b.canthab - a.canthab);
-          const provIds = new Map();
-          const xs = new Float64Array(rows.length);
-          const ys = new Float64Array(rows.length);
-          const prov = new Int32Array(rows.length);
-          rows.forEach((r, i) => {
-            xs[i] = r.x;
-            ys[i] = r.y;
-            if (!provIds.has(r.provincia)) provIds.set(r.provincia, provIds.size);
-            prov[i] = provIds.get(r.provincia);
-          });
+        .then(({xs, ys, prov}) => {
           localities = {xs, ys, prov, nearest: buildNearestLocalityIndex(xs, ys)};
           scheduleRefresh();
           return localities;
