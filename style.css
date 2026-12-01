@@ -56,6 +56,129 @@ body,
   position: relative;
 }
 
+#app > :not(#app-loader) {
+  visibility: visible;
+}
+
+/* --- Pantalla de carga inicial (Clear Glass + Logo con rueda orbital) --- */
+.app-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(
+    145deg,
+    rgba(246, 247, 249, 0.88),
+    rgba(232, 234, 239, 0.8)
+  );
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  user-select: none;
+  opacity: 1;
+  transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.app-loader.is-leaving {
+  opacity: 0;
+  transform: scale(1.025);
+  pointer-events: none;
+}
+
+.app-loader[hidden] {
+  display: none;
+}
+
+.loader-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.loader-orbit {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  display: grid;
+  place-items: center;
+}
+
+.loader-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  animation: loaderOrbitRotate 1.6s linear infinite;
+}
+
+.loader-ring-track {
+  fill: none;
+  stroke: rgba(24, 24, 27, 0.1);
+  stroke-width: 3.2;
+}
+
+.loader-ring-spin {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  stroke-dasharray: 28 249;
+  stroke-dashoffset: 0;
+  animation: loaderArcSweep 1.5s ease-in-out infinite;
+}
+
+.loader-logo {
+  width: 54px;
+  height: 54px;
+  border-radius: 17px;
+  background: linear-gradient(145deg, rgba(58, 58, 62, 0.94), rgba(24, 24, 27, 0.97));
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  box-shadow:
+    0 10px 26px rgba(24, 24, 27, 0.24),
+    inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+
+.loader-logo svg {
+  width: 26px;
+  height: 26px;
+}
+
+.loader-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  line-height: 1.2;
+}
+
+.loader-title {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.loader-subtitle {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loader-ring {
+    animation-duration: 3s;
+  }
+  .loader-ring-spin {
+    animation: none;
+    stroke-dasharray: 90 187;
+  }
+}
+
 /* --- Mapa --- */
 #map {
   position: absolute;
@@ -285,7 +408,33 @@ body,
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.layers-panel::-webkit-scrollbar {
+  width: 6px;
+}
+
+.layers-panel::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.layers-panel::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 14px 0;
+}
+
+.layers-panel::-webkit-scrollbar-thumb {
+  background: rgba(39, 39, 42, 0.24);
+  border-radius: 999px;
+}
+
+.layers-panel::-webkit-scrollbar-thumb:hover {
+  background: rgba(39, 39, 42, 0.42);
 }
 
 .panel-header {
@@ -434,11 +583,10 @@ body,
 }
 
 .tab-pane {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 
 .tab-pane[hidden] {
@@ -518,49 +666,12 @@ body,
 }
 
 .legend-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
+  flex: 1 0 auto;
+  min-width: 0;
   padding: 6px 10px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.legend-list::-webkit-scrollbar,
-.query-results::-webkit-scrollbar,
-.query-group-items::-webkit-scrollbar {
-  width: 6px;
-}
-
-.legend-list::-webkit-scrollbar-button,
-.query-results::-webkit-scrollbar-button,
-.query-group-items::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.legend-list::-webkit-scrollbar-track,
-.query-results::-webkit-scrollbar-track,
-.query-group-items::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 10px 0;
-}
-
-.legend-list::-webkit-scrollbar-thumb,
-.query-results::-webkit-scrollbar-thumb,
-.query-group-items::-webkit-scrollbar-thumb {
-  background: rgba(39, 39, 42, 0.24);
-  border-radius: 999px;
-}
-
-.legend-list::-webkit-scrollbar-thumb:hover,
-.query-results::-webkit-scrollbar-thumb:hover,
-.query-group-items::-webkit-scrollbar-thumb:hover {
-  background: rgba(39, 39, 42, 0.42);
 }
 
 .legend-empty {
@@ -899,11 +1010,8 @@ body,
 }
 
 .query-results {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
+  flex: 1 0 auto;
+  min-width: 0;
   padding: 6px 10px 14px;
   display: flex;
   flex-direction: column;
@@ -1000,12 +1108,9 @@ body,
 .query-group-items {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 6px;
   padding: 2px 7px 9px;
-  max-height: 260px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
 }
 
 .query-feature-card {
@@ -1615,46 +1720,14 @@ body,
   background: var(--accent-hover);
 }
 
-/* --- Lista general scrollable de capas --- */
+/* --- Lista general de capas --- */
 .layers-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
+  flex: 1 0 auto;
+  min-width: 0;
   padding: 6px 10px 14px;
   display: flex;
   flex-direction: column;
   gap: 7px;
-}
-
-.layers-list::-webkit-scrollbar,
-.category-items::-webkit-scrollbar {
-  width: 6px;
-}
-
-.layers-list::-webkit-scrollbar-button,
-.category-items::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.layers-list::-webkit-scrollbar-track,
-.category-items::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 10px 0;
-}
-
-.layers-list::-webkit-scrollbar-thumb,
-.category-items::-webkit-scrollbar-thumb {
-  background: rgba(39, 39, 42, 0.24);
-  border-radius: 999px;
-}
-
-.layers-list::-webkit-scrollbar-thumb:hover,
-.category-items::-webkit-scrollbar-thumb:hover {
-  background: rgba(39, 39, 42, 0.42);
 }
 
 .layers-empty {
@@ -1754,16 +1827,13 @@ body,
   display: none;
 }
 
-/* Lista interna scrollable por categoría */
+/* Lista de capas por categoría */
 .category-items {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   padding: 3px 6px 8px;
   gap: 4px;
-  max-height: 248px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
 }
 
 /* Fila individual de capa */

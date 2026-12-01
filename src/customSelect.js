@@ -35,6 +35,21 @@ document.addEventListener('keydown', (event) => {
 
 window.addEventListener('resize', closeActiveDropdown);
 
+document.addEventListener(
+  'scroll',
+  (event) => {
+    if (!activeDropdown) return;
+    if (
+      event.target === activeDropdown.menu ||
+      (event.target instanceof Node && activeDropdown.menu.contains(event.target))
+    ) {
+      return;
+    }
+    closeActiveDropdown();
+  },
+  true
+);
+
 /**
  * Mejora un <select> existente con un dropdown Clear Glass personalizado.
  * @param {HTMLSelectElement | null} selectEl
