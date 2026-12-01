@@ -706,9 +706,10 @@ export function setupLayers(map, navController = null) {
   btnRefreshLayers.addEventListener('click', () => loadGeoServerLayers(true));
 
   // Cargar capas al iniciar
-  loadGeoServerLayers(false);
+  const initialLoadPromise = loadGeoServerLayers(false);
 
   return {
+    whenReady: () => initialLoadPromise,
     getLayers: () => getListedLayers(),
     getActiveLayers: () => getListedLayers().filter((item) => item.visible),
     isPanelOpen: () => !isPanelHidden,

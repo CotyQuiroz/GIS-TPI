@@ -108,3 +108,46 @@ setupQuery(map, layerManager, navController, dashboardTabs, editorController);
 setupMeasure(map, navController);
 setupCustomSelects();
 setupAIAssistant(map, layerManager, navController);
+
+/**
+ * Oculta con fundido suave la pantalla de carga inicial cuando el mapa y el catálogo de capas están listos.
+ */
+(function setupAppLoader() {
+  const loaderEl = document.getElementById('app-loader');
+  if (!loaderEl) return;
+
+  const MIN_DISPLAY_MS = 650;
+  const MAX_WAIT_MS = 4000;
+  const startTime = performance.now();
+  let dismissed = false;
+
+  function dismissLoader() {
+    if (dismissed) return;
+    dismissed = true;
+    loaderEl.classList.add('is-leaving');
+    setTimeout(() => {
+      loaderEl.hidden = true;
+    }, 440);
+  }
+
+  const mapRenderedPromise = new Promise((resolve) => {
+    map.once('rendercomplete', resolve);
+    setTimeout(resolve, 1800);
+  });
+
+  const minDelayPromise = new Promise((resolve) => {
+    const elapsed = performance.now() - startTime;
+    setTimeout(resolve, Math.max(0, MIN_DISPLAY_MS - elapsed));
+  });
+
+  const safetyTimer = setTimeout(dismissLoader, MAX_WAIT_MS);
+
+  Promise.allSettled([
+    layerManager.whenReady(),
+    mapRenderedPromise,
+    minDelayPromise,
+  ]).then(() => {
+    clearTimeout(safetyTimer);
+    dismissLoader();
+  });
+})();
