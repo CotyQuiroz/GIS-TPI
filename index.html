@@ -433,6 +433,80 @@
 
         <div class="nav-divider" aria-hidden="true"></div>
 
+        <button id="btn-zoom-in" type="button" class="nav-btn" data-tooltip="Acercar (+)" aria-label="Acercar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+
+        <div id="zoom-badge" class="zoom-badge" title="Nivel de zoom actual">4</div>
+
+        <button id="btn-zoom-out" type="button" class="nav-btn" data-tooltip="Alejar (-)" aria-label="Alejar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+
+        <div class="nav-divider" aria-hidden="true"></div>
+
+        <button id="btn-home" type="button" class="nav-btn" data-tooltip="Vista inicial"
+          aria-label="Volver a la vista inicial">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="m3 10 9-7 9 7" />
+            <path d="M9 21V12h6v9" />
+            <path d="M5 10v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V10" />
+          </svg>
+        </button>
+
+        <div class="nav-divider" aria-hidden="true"></div>
+
+        <button id="btn-locate" type="button" class="nav-btn" data-tooltip="Mi ubicación"
+          aria-label="Centrar en mi ubicación">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round">
+            <line x1="2" y1="12" x2="5" y2="12" />
+            <line x1="19" y1="12" x2="22" y2="12" />
+            <line x1="12" y1="2" x2="12" y2="5" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+            <circle cx="12" cy="12" r="7" />
+            <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+
+        <button id="btn-north" type="button" class="nav-btn" data-tooltip="Orientar al norte"
+          aria-label="Restablecer rotación al norte">
+          <svg id="compass-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 3 15.5 12 12 10.2 8.5 12 12 3" fill="currentColor" />
+            <polygon points="12 21 8.5 12 12 13.8 15.5 12 12 21" />
+          </svg>
+        </button>
+
+        <button id="btn-fullscreen" type="button" class="nav-btn" data-tooltip="Pantalla completa"
+          aria-label="Pantalla completa">
+          <svg class="icon-fullscreen-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9" />
+            <polyline points="9 21 3 21 3 15" />
+            <line x1="21" y1="3" x2="14" y2="10" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+          <svg class="icon-fullscreen-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 14 10 14 10 20" />
+            <polyline points="20 10 14 10 14 4" />
+            <line x1="14" y1="10" x2="21" y2="3" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Consultas, medición y gestión -->
+      <div class="nav-group glass-panel" role="group" aria-label="Consultas, medición y gestión">
         <button id="btn-query-point" type="button" class="nav-btn" data-tooltip="Consulta por punto"
           aria-label="Consulta gráfica por punto" aria-pressed="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
@@ -481,40 +555,8 @@
         </button>
       </div>
 
-      <!-- Zoom y vista inicial -->
-      <div class="nav-group glass-panel" role="group" aria-label="Controles de zoom">
-        <button id="btn-zoom-in" type="button" class="nav-btn" data-tooltip="Acercar (+)" aria-label="Acercar">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-            stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-        </button>
-
-        <div id="zoom-badge" class="zoom-badge" title="Nivel de zoom actual">4</div>
-
-        <button id="btn-zoom-out" type="button" class="nav-btn" data-tooltip="Alejar (-)" aria-label="Alejar">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-            stroke-linejoin="round">
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-        </button>
-
-        <div class="nav-divider" aria-hidden="true"></div>
-
-        <button id="btn-home" type="button" class="nav-btn" data-tooltip="Vista inicial"
-          aria-label="Volver a la vista inicial">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
-            stroke-linejoin="round">
-            <path d="m3 10 9-7 9 7" />
-            <path d="M9 21V12h6v9" />
-            <path d="M5 10v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V10" />
-          </svg>
-        </button>
-      </div>
-
-      <!-- Historial y utilidades -->
-      <div class="nav-group glass-panel" role="group" aria-label="Historial y utilidades">
+      <!-- Historial de vistas -->
+      <div class="nav-group glass-panel" role="group" aria-label="Historial de vistas">
         <button id="btn-prev" type="button" class="nav-btn" data-tooltip="Vista anterior" aria-label="Vista anterior"
           disabled>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -528,48 +570,6 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round">
             <polyline points="9 18 15 12 9 6" />
-          </svg>
-        </button>
-
-        <div class="nav-divider" aria-hidden="true"></div>
-
-        <button id="btn-locate" type="button" class="nav-btn" data-tooltip="Mi ubicación"
-          aria-label="Centrar en mi ubicación">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
-            stroke-linejoin="round">
-            <line x1="2" y1="12" x2="5" y2="12" />
-            <line x1="19" y1="12" x2="22" y2="12" />
-            <line x1="12" y1="2" x2="12" y2="5" />
-            <line x1="12" y1="19" x2="12" y2="22" />
-            <circle cx="12" cy="12" r="7" />
-            <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
-          </svg>
-        </button>
-
-        <button id="btn-north" type="button" class="nav-btn" data-tooltip="Orientar al norte"
-          aria-label="Restablecer rotación al norte">
-          <svg id="compass-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-            stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="12 3 15.5 12 12 10.2 8.5 12 12 3" fill="currentColor" />
-            <polygon points="12 21 8.5 12 12 13.8 15.5 12 12 21" />
-          </svg>
-        </button>
-
-        <button id="btn-fullscreen" type="button" class="nav-btn" data-tooltip="Pantalla completa"
-          aria-label="Pantalla completa">
-          <svg class="icon-fullscreen-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-            stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="15 3 21 3 21 9" />
-            <polyline points="9 21 3 21 3 15" />
-            <line x1="21" y1="3" x2="14" y2="10" />
-            <line x1="3" y1="21" x2="10" y2="14" />
-          </svg>
-          <svg class="icon-fullscreen-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-            stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="4 14 10 14 10 20" />
-            <polyline points="20 10 14 10 14 4" />
-            <line x1="14" y1="10" x2="21" y2="3" />
-            <line x1="3" y1="21" x2="10" y2="14" />
           </svg>
         </button>
       </div>
